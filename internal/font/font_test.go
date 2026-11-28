@@ -111,6 +111,32 @@ func TestSimpleFontEncodings(t *testing.T) {
 		}
 	})
 
+	t.Run("symbol fonts not embedded ignore a standard encoding", func(t *testing.T) {
+		zapf := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats /Encoding /WinAnsiEncoding >>`
+		})
+		if text, _ := decode(zapf, []byte("34")); text != "✓✔" {
+			t.Errorf("ZapfDingbats declared WinAnsi: text = %+q", text)
+		}
+		sym := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /Symbol
+				/Encoding << /BaseEncoding /StandardEncoding /Differences [66 /A] >> >>`
+		})
+		// a comes from the font's own encoding, B is renamed A.
+		if text, _ := decode(sym, []byte("aB")); text != "αA" {
+			t.Errorf("Symbol declared Standard: text = %+q", text)
+		}
+		// An embedded font named Symbol is taken at its word.
+		embedded := load(t, func(b *pdftest.Builder) string {
+			file := b.AddStream("<< >>", []byte("not a real program"))
+			desc := b.Add(fmt.Sprintf("<< /Type /FontDescriptor /FontName /SymbolMT /Flags 32 /FontFile2 %d 0 R >>", file))
+			return fmt.Sprintf("<< /Type /Font /Subtype /TrueType /BaseFont /SymbolMT /Encoding /WinAnsiEncoding /FontDescriptor %d 0 R >>", desc)
+		})
+		if text, _ := decode(embedded, []byte("a")); text != "a" {
+			t.Errorf("embedded SymbolMT declared WinAnsi: text = %+q", text)
+		}
+	})
+
 	t.Run("encoding from an embedded Type 1 font program", func(t *testing.T) {
 		fnt := load(t, func(b *pdftest.Builder) string {
 			program := "%!PS-AdobeFont-1.0: CMR10\n/FontName /CMR10 def\n/Encoding 256 array\n0 1 255 {1 index exch /.notdef put} for\n" +

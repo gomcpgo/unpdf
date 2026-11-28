@@ -339,6 +339,15 @@ func (fnt *Font) loadSimple(ctx context.Context, f *reader.File, dict pdfobj.Dic
 			}
 		}
 	}
+	// The two symbol fonts, when not embedded, are drawn by their own
+	// encoding whatever standard text encoding is named: a check box's
+	// ZapfDingbats declared WinAnsi draws a check mark for "3".
+	if (zapf || symbol) && !hasProgram(ctx, f, desc) {
+		switch baseName {
+		case "WinAnsiEncoding", "MacRomanEncoding", "StandardEncoding":
+			baseName = ""
+		}
+	}
 	if t, ok := glyphs.Encoding(baseName); ok {
 		base = t
 	} else {
@@ -458,6 +467,16 @@ func (fnt *Font) loadSimple(ctx context.Context, f *reader.File, dict pdfobj.Dic
 		table[code] = g
 	}
 	fnt.simple = &table
+}
+
+// hasProgram reports whether a font descriptor carries a font program.
+func hasProgram(ctx context.Context, f *reader.File, desc pdfobj.Dict) bool {
+	for _, key := range []pdfobj.Name{"FontFile", "FontFile2", "FontFile3"} {
+		if f.Stream(ctx, desc[key]) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // texFamily reports whether a font is one of a TeX family at any design
