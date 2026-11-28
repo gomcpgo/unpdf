@@ -440,6 +440,14 @@ func TestAlignedFormulasAreNotTables(t *testing.T) {
 	if c := conf(p); c > 0.3 {
 		t.Errorf("matrices in brackets: confidence %.2f", c)
 	}
+	// A determinant whose bars are large glyphs with a text of their own.
+	p = &page{}
+	p.text(100, 80, "∥(", 110, "t", 150, "t )∥")
+	p.text(112, 50, "det =", 80, "∥", 110, "− sin", 150, "− cos ∥")
+	p.text(124, 80, "∥", 110, "cos t", 150, "− sin t ∥")
+	if c := conf(p); c > 0.3 {
+		t.Errorf("determinant with bars: confidence %.2f", c)
+	}
 	// A table that marks cells with no figure with a minus sign is a
 	// table all the same.
 	p = &page{}

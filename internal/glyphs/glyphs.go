@@ -153,7 +153,9 @@ func Encoding(name string) (*[256]rune, bool) {
 // glyph list or read as a "uniXXXX" or "uXXXX" name. zapf selects the
 // ZapfDingbats list, for that font's own names such as "a100".
 //
-// It returns false when any component is unknown.
+// It returns false when any component is unknown. A known glyph that draws
+// only part of a sign and stands for no character, such as the tip of a
+// horizontal brace in TeX's extension font, gives "" and true.
 func Name(name string, zapf bool) (string, bool) {
 	load()
 	if i := strings.IndexByte(name, '.'); i >= 0 {

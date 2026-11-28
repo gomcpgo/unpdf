@@ -1708,21 +1708,21 @@ func bracketPiece(r rune) bool {
 }
 
 // mathSign reports a word that is a bracket or the sign of an operation
-// standing alone, or such a sign beside a glyph that has no text: a large
-// bracket drawn from a font with no map to Unicode reads as "�(". A word
-// of such glyphs alone says nothing: whole tables are set in fonts that
-// have no map.
+// standing alone, or such a sign beside a large bar or a glyph that has no
+// text: the bars of a determinant read as "∥(", and a large bracket drawn
+// from a font with no map to Unicode as "�(". A word of glyphs with no
+// text alone says nothing: whole tables are set in fonts that have no map.
 func mathSign(s string) bool {
 	signs := 0
 	for _, r := range s {
 		switch {
-		case strings.ContainsRune("()[]{}|‖=·◦×∈⇒⇔→≤≥", r):
+		case strings.ContainsRune("()[]{}|‖∥=·◦×∈⇒⇔→≤≥", r):
 			signs++
 		case r != unicode.ReplacementChar:
 			return false
 		}
 	}
-	return signs == 1 || (signs > 1 && strings.ContainsRune(s, unicode.ReplacementChar))
+	return signs == 1 || (signs > 1 && strings.ContainsAny(s, "\uFFFD|‖∥"))
 }
 
 // formLike reports the fields of a form that stand in rows and columns: a

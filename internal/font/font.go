@@ -314,6 +314,8 @@ func (fnt *Font) loadSimple(ctx context.Context, f *reader.File, dict pdfobj.Dic
 	lower := strings.ToLower(fnt.Name)
 	zapf := strings.Contains(lower, "zapfdingbats") || strings.Contains(lower, "dingbats")
 	symbol := lower == "symbol" || strings.HasPrefix(lower, "symbol,") || strings.HasPrefix(lower, "symbolmt")
+	drawing := texDrawing(fnt.Name)
+	blackboard := texFamily(fnt.Name, "MSBM")
 
 	// The base encoding: what a code means where nothing overrides it.
 	var base *[256]rune
@@ -412,7 +414,7 @@ func (fnt *Font) loadSimple(ctx context.Context, f *reader.File, dict pdfobj.Dic
 			// By the character the code stands for in the font's encoding.
 			var r rune
 			if names[code] != "" {
-				if s, ok := glyphs.Name(names[code], zapf); ok {
+				if s, ok := glyphs.Name(names[code], zapf); ok && s != "" {
 					r = []rune(s)[0]
 				}
 			} else if base != nil {
@@ -432,9 +434,19 @@ func (fnt *Font) loadSimple(ctx context.Context, f *reader.File, dict pdfobj.Dic
 		if !g.Mapped && fnt.codesAreUnicode && code >= 0x20 {
 			g.Text, g.Mapped = clean(string(rune(code)))
 		}
+		if !g.Mapped && drawing {
+			g.Mapped = true // a piece of a diagram: no text
+		}
 		if !g.Mapped && names[code] != "" {
 			if s, ok := glyphs.Name(names[code], zapf); ok {
-				g.Text, g.Mapped = clean(s)
+				if blackboard {
+					s = glyphs.DoubleStruck(s)
+				}
+				if s == "" {
+					g.Mapped = true // part of a larger sign: no text
+				} else {
+					g.Text, g.Mapped = clean(s)
+				}
 			}
 		}
 		if !g.Mapped && names[code] == "" && base != nil && base[code] != 0 {
@@ -447,6 +459,45 @@ func (fnt *Font) loadSimple(ctx context.Context, f *reader.File, dict pdfobj.Dic
 	}
 	fnt.simple = &table
 }
+
+// texFamily reports whether a font is one of a TeX family at any design
+// size: the family name followed by nothing but digits, as "MSBM10".
+func texFamily(name, family string) bool {
+	rest, ok := strings.CutPrefix(name, family)
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// texDrawing reports whether a font is one that TeX's diagram packages draw
+// with: LaTeX's line and circle fonts and the XY-pic fonts, whose glyphs are
+// pieces of lines, curves and arrow tips with no character to them.
+func texDrawing(name string) bool {
+	for _, family := range []string{"LINE", "LINEW", "LCIRCLE", "LCIRCLEW"} {
+		if texFamily(name, family) {
+			return true
+		}
+	}
+	// The XY-pic fonts, xyatip10 and the rest, also seen named as
+	// "XYATIP-Medium".
+	if rest, ok := strings.CutPrefix(name, "XY"); ok {
+		for _, family := range xyFonts {
+			if tail, ok := strings.CutPrefix(rest, family); ok && (tail == "" || tail[0] == '-' || tail[0] >= '0' && tail[0] <= '9') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// xyFonts are the XY-pic font families, after their "XY".
+var xyFonts = []string{"ATIP", "BATIP", "BBTIP", "BTIP", "BSQL", "CIRC", "CMAT", "CMBT", "DASH", "EUAT", "EUBT", "LINE", "QC"}
 
 func resolve(ctx context.Context, f *reader.File, o pdfobj.Object) pdfobj.Object {
 	v, err := f.Resolve(ctx, o)

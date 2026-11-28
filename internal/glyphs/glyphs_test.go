@@ -39,6 +39,13 @@ func TestName(t *testing.T) {
 		{"radicalbigg", false, string(rune(0x221A)), true},
 		{"dotlessj", false, string(rune(0x0237)), true},
 		{"hatwide", false, string(rune(0x0302)), true},
+		{"vextendsingle", false, "|", true},
+		{"vextenddouble", false, string(rune(0x2225)), true},
+		{"squaresolid", false, string(rune(0x25A0)), true},
+		{"measuredangle", false, string(rune(0x2221)), true},
+		{"notexistential", false, string(rune(0x2204)), true},
+		{"subsetnoteql", false, string(rune(0x228A)), true},
+		{"bracehtipdownleft", false, "", true}, // part of a brace: no text
 		{"g123", false, "", false},
 		{"uniD800", false, "", false},
 		{"uni004", false, "", false},
@@ -51,6 +58,14 @@ func TestName(t *testing.T) {
 		got, ok := Name(tt.name, tt.zapf)
 		if got != tt.want || ok != tt.ok {
 			t.Errorf("Name(%q, %v) = %q, %v; want %q, %v", tt.name, tt.zapf, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+func TestDoubleStruck(t *testing.T) {
+	for in, want := range map[string]string{"A": "𝔸", "C": "ℂ", "R": "ℝ", "Z": "ℤ", "Y": "𝕐", "k": "k", "AB": "AB", "": ""} {
+		if got := DoubleStruck(in); got != want {
+			t.Errorf("DoubleStruck(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

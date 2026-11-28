@@ -129,6 +129,51 @@ func TestSimpleFontEncodings(t *testing.T) {
 		}
 	})
 
+	t.Run("TeX fonts: brace tips, blackboard capitals, diagram fonts", func(t *testing.T) {
+		cmex := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+CMEX10
+				/Encoding << /Differences [12 /vextendsingle 122 /bracehtipdownleft /bracehtipdownright] >> >>`
+		})
+		// The tips of a brace draw no character; they are mapped, with no
+		// text.
+		if text, _ := decode(cmex, []byte{12, 122, 123}); text != "|" {
+			t.Errorf("CMEX10 text = %+q, want \"|\"", text)
+		}
+		if cmex.Unmapped != 0 {
+			t.Errorf("CMEX10 Unmapped = %d", cmex.Unmapped)
+		}
+		msbm := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+MSBM10
+				/Encoding << /Differences [65 /A 82 /R 32 /notexistential 64 /subsetnoteql] >> >>`
+		})
+		if text, _ := decode(msbm, []byte("RA @")); text != "ℝ𝔸∄⊊" {
+			t.Errorf("MSBM10 text = %+q", text)
+		}
+		// Another font naming its glyphs the same way keeps its letters.
+		cmr := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /CMR10 /Encoding << /Differences [82 /R] >> >>`
+		})
+		if text, _ := decode(cmr, []byte("R")); text != "R" {
+			t.Errorf("CMR10 text = %+q", text)
+		}
+		for _, name := range []string{"LINE10", "XYATIP10", "ABCDEF+XYBTIP-Medium", "LCIRCLE10"} {
+			fnt := load(t, func(b *pdftest.Builder) string {
+				return `<< /Type /Font /Subtype /Type1 /BaseFont /` + name + ` /Encoding << /Differences [32 /d32 /a1] >> >>`
+			})
+			if text, _ := decode(fnt, []byte{32, 33}); text != "" || fnt.Unmapped != 0 {
+				t.Errorf("%s text = %+q, Unmapped %d", name, text, fnt.Unmapped)
+			}
+		}
+		// Glyphs named like those of a diagram font, in a font that is not
+		// one, are still unknown.
+		other := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type3 /FontMatrix [0.001 0 0 0.001 0 0] /Encoding << /Differences [65 /a1] >> >>`
+		})
+		if text, _ := decode(other, []byte("A")); text != string(rune(0xFFFD)) {
+			t.Errorf("Type 3 text = %+q", text)
+		}
+	})
+
 	t.Run("Type 3 widths use the font matrix", func(t *testing.T) {
 		fnt := load(t, func(b *pdftest.Builder) string {
 			return `<< /Type /Font /Subtype /Type3 /FontMatrix [0.01 0 0 0.01 0 0] /FirstChar 65 /LastChar 65 /Widths [50]

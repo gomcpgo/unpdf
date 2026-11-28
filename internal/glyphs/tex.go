@@ -46,8 +46,52 @@ var texNames = map[string]rune{
 	"bracelefttp": 0x23A7, "braceleftmid": 0x23A8, "braceleftbt": 0x23A9, "braceex": 0x23AA,
 	"bracerighttp": 0x23AB, "bracerightmid": 0x23AC, "bracerightbt": 0x23AD,
 
+	// The extensible bars, which match "bar" and "bardbl" above.
+	"vextendsingle": 0x007C, "vextenddouble": 0x2225,
+
+	// AMS symbol fonts (msam, msbm).
+	"square": 0x25A1, "squaresolid": 0x25A0, "lozengesolid": 0x29EB, "checkmark": 0x2713,
+	"measuredangle": 0x2221, "sphericalangle": 0x2222, "because": 0x2235,
+	"notexistential": 0x2204, "subsetnoteql": 0x228A, "supersetnoteql": 0x228B,
+
 	// Text fonts. "suppress" is the stroke that turns l into the Polish ł.
 	"suppress": 0x0337,
+}
+
+// texPieces are glyphs of the extension font that draw part of a larger
+// sign and stand for no character by themselves: the tips of the horizontal
+// braces that \overbrace and \underbrace are built from.
+var texPieces = map[string]bool{
+	"bracehtipdownleft": true, "bracehtipdownright": true,
+	"bracehtipupleft": true, "bracehtipupright": true,
+}
+
+// DoubleStruck turns a capital Latin letter into its double-struck form:
+// "R" into ℝ. The AMS font msbm draws its capitals that way and names them
+// plainly. Anything else is returned as it is.
+func DoubleStruck(s string) string {
+	if len(s) != 1 || s[0] < 'A' || s[0] > 'Z' {
+		return s
+	}
+	// Seven of them were encoded early, in Letterlike Symbols, and are not
+	// repeated in the run of mathematical double-struck letters.
+	switch s[0] {
+	case 'C':
+		return "ℂ"
+	case 'H':
+		return "ℍ"
+	case 'N':
+		return "ℕ"
+	case 'P':
+		return "ℙ"
+	case 'Q':
+		return "ℚ"
+	case 'R':
+		return "ℝ"
+	case 'Z':
+		return "ℤ"
+	}
+	return string(rune(0x1D538 + rune(s[0]-'A')))
 }
 
 // texSuffixes are the size markers that the extension font appends to the
@@ -59,6 +103,9 @@ var texSuffixes = []string{"bigg", "Bigg", "big", "Big", "display", "text", "wid
 func texName(name string) (string, bool) {
 	if r, ok := texNames[name]; ok {
 		return string(r), true
+	}
+	if texPieces[name] {
+		return "", true
 	}
 	for _, suffix := range texSuffixes {
 		base, ok := strings.CutSuffix(name, suffix)
