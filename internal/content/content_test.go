@@ -277,6 +277,7 @@ func TestMarkedContent(t *testing.T) {
 		/P /P1 BDC (b) Tj /Span << /ActualText (fi) >> BDC (xy) Tj EMC (c) Tj EMC
 		/Artifact BMC (h) Tj /Span << /ActualText <FEFF00E9> >> BDC (q) Tj EMC EMC
 		/Span << /ActualText () >> BDC (gone) Tj EMC
+		/Span << /ActualText <FEFF0009FFFDFFFD000D> >> BDC (..) Tj EMC
 		(d) Tj EMC EMC ET`)
 	type want struct {
 		text     string
@@ -292,6 +293,7 @@ func TestMarkedContent(t *testing.T) {
 		{"h", -1, true, false},
 		{string(rune(0xE9)), -1, true, true},
 		{"", -1, false, true}, {"", -1, false, true}, {"", -1, false, true}, {"", -1, false, true},
+		{".", -1, false, false}, {".", -1, false, false}, // ActualText holding U+FFFD is not believed
 		{"d", -1, false, false},
 	}
 	if len(g) != len(wants) {
