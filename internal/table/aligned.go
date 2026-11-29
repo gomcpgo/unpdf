@@ -479,6 +479,9 @@ func gapped(words []Word, l Line) bool {
 // of several characters in its cells, and space between its rows. Three
 // such lines in a row are asked for: one line of single characters may be
 // the header of a table, "Mon Tue Wed" in one character each.
+//
+// The layout turns such text into vertical text when it is drawn down each
+// column, which is the usual order. What comes here is drawn in another.
 func stacked(words []Word, lines []Line) []bool {
 	out := make([]bool, len(lines))
 	single := func(l Line) bool {
