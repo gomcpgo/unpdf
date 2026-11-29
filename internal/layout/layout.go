@@ -139,6 +139,7 @@ type line struct {
 // the page draws them: that order is the first clue to which glyphs form a
 // word.
 func Analyze(glyphs []Glyph) []Block {
+	glyphs = standUp(glyphs)
 	// Text in different directions is laid out separately, each in a frame
 	// rotated so that its own text is upright. Nearly always there is only
 	// one direction, and then the glyphs are used where they are.
@@ -174,13 +175,25 @@ func Analyze(glyphs []Glyph) []Block {
 		}
 		groups[a] = append(groups[a], g)
 	}
-	// The direction with the most text goes first.
+	// The direction with the most text goes first, but for what stands
+	// above all of it: the running head over a page of vertical text.
 	sort.SliceStable(angles, func(i, j int) bool { return len(groups[angles[i]]) > len(groups[angles[j]]) })
-	var blocks []Block
-	for _, angle := range angles {
-		blocks = append(blocks, analyze(groups[angle], angle)...)
+	main := analyze(groups[angles[0]], angles[0])
+	top := math.Inf(1)
+	for _, b := range main {
+		top = math.Min(top, b.Box.Y0)
 	}
-	return blocks
+	var before, after []Block
+	for _, angle := range angles[1:] {
+		for _, b := range analyze(groups[angle], angle) {
+			if b.Box.Y1 <= top {
+				before = append(before, b)
+			} else {
+				after = append(after, b)
+			}
+		}
+	}
+	return append(append(before, main...), after...)
 }
 
 // AnalyzeTagged lays out a page whose glyphs the document has already
@@ -778,14 +791,14 @@ func (a *analysis) gutters(idx []int, med float64) []span {
 	}
 	spans := make([]span, len(idx))
 	for i, w := range idx {
-		spans[i] = span{a.words[w].x0, a.words[w].x1}
+		spans[i] = span{a.words[w].x0, a.words[w].end()}
 	}
 	candidates := gaps(spans, math.Max(gutterGap*med, 4))
 	var out []span
 	for _, g := range candidates {
 		var left, right []int
 		for _, w := range idx {
-			if a.words[w].x1 <= g.lo+0.01 {
+			if a.words[w].end() <= g.lo+0.01 {
 				left = append(left, w)
 			} else {
 				right = append(right, w)
@@ -798,6 +811,18 @@ func (a *analysis) gutters(idx []int, med float64) []span {
 	return out
 }
 
+// end is where a word ends for the search for gutters: where it ends, but
+// for a comma or full stop of Chinese or Japanese at the end. Those are let
+// hang past the end of a full line, into the gutter.
+func (w *word) end() float64 {
+	if n := len(w.parts); n > 1 {
+		if last := w.parts[n-1]; last.text == "、" || last.text == "。" || last.text == "，" || last.text == "．" {
+			return math.Max(w.parts[n-2].x1, last.x0)
+		}
+	}
+	return w.x1
+}
+
 // prose reports whether a set of words looks like running text.
 func (a *analysis) prose(idx []int) bool {
 	if len(idx) < 8 {
@@ -808,9 +833,12 @@ func (a *analysis) prose(idx []int) bool {
 		return false
 	}
 	counts := make([]int, len(rows))
-	pairs, wide := 0, 0
+	pairs, wide, words := 0, 0, 0
 	for i, row := range rows {
-		counts[i] = len(row)
+		for _, w := range row {
+			counts[i] += a.words[w].weight()
+		}
+		words += counts[i]
 		for j := 1; j < len(row); j++ {
 			prev, cur := a.words[row[j-1]], a.words[row[j]]
 			pairs++
@@ -820,7 +848,22 @@ func (a *analysis) prose(idx []int) bool {
 		}
 	}
 	sort.Ints(counts)
-	return counts[len(counts)/2] >= 2 && len(idx) >= 3*len(rows)-len(rows)/2 && wide*10 <= pairs*3
+	return counts[len(counts)/2] >= 2 && words >= 3*len(rows)-len(rows)/2 && wide*10 <= pairs*3
+}
+
+// weight is how many words a word counts for when telling prose: one, but
+// for Chinese and Japanese, which are written without spaces, so that a
+// whole line may be one word. Those count a word for every two characters.
+func (w *word) weight() int {
+	n := 0
+	for _, p := range w.parts {
+		for _, r := range p.text {
+			if upright(r) {
+				n++
+			}
+		}
+	}
+	return max(1, (n+1)/2)
 }
 
 // rows groups words by baseline and sorts each group from left to right.

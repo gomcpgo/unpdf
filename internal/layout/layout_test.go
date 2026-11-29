@@ -433,6 +433,7 @@ func FuzzAnalyze(f *testing.F) {
 	f.Add([]byte("hello world\nsecond line"), uint8(10), int16(72), int16(100), uint8(0))
 	f.Add([]byte("שלום 12 ab,"), uint8(12), int16(300), int16(50), uint8(3))
 	f.Add([]byte("a\x00\xff b-\nc"), uint8(0), int16(-5), int16(0), uint8(7))
+	f.Add([]byte("第三条の項を、\n十法第二。改め"), uint8(8), int16(300), int16(100), uint8(8))
 	f.Fuzz(func(t *testing.T, data []byte, size uint8, x0, y0 int16, mode uint8) {
 		var glyphs []Glyph
 		x, y := float64(x0), float64(y0)
@@ -454,6 +455,14 @@ func FuzzAnalyze(f *testing.F) {
 				x -= float64(size) // draw backwards now and then
 			}
 			glyphs = append(glyphs, g)
+			if mode&8 == 8 && len(glyphs)%4 != 0 {
+				// Upright characters set down the page one by one, now and
+				// then turned with the rest.
+				g.UX, g.UY = 1, 0
+				glyphs[len(glyphs)-1] = g
+				y += float64(size)
+				continue
+			}
 			x += g.Advance
 		}
 		check := func(blocks []Block) {
