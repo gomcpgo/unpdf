@@ -63,7 +63,11 @@ func (o MarkdownOptions) tableConfidence() float64 {
 // when Page.Tables finds it with a confidence of at least 0.5, and as lines
 // of text otherwise. Its header rows, or its first row where they are not
 // known, become the header row: see Table.Markdown. A table that runs on
-// over a page break is continued under the same header.
+// over a page break is continued under the same header, and lines at the
+// top of the next page that stand in one of its columns are the rest of a
+// cell, a row of the table. With page markers off the parts are one table:
+// the rest of a cell is joined to the cell it goes on from, and notes such
+// as "Continued on next page" between the parts are left out.
 func (d *Document) Markdown(ctx context.Context, opts MarkdownOptions) (string, error) {
 	var b strings.Builder
 	if err := d.WriteMarkdown(ctx, &b, opts); err != nil {
@@ -83,6 +87,11 @@ func (d *Document) WriteMarkdown(ctx context.Context, w io.Writer, opts Markdown
 	first := true
 	var carry *tableTail // the table the last page ended with
 	last := 0            // the last page written
+	emit := func(s string) error {
+		n, err := io.WriteString(w, s)
+		written += n
+		return err
+	}
 	for page, err := range d.Pages(ctx) {
 		if err != nil {
 			return err
@@ -91,11 +100,18 @@ func (d *Document) WriteMarkdown(ctx context.Context, w io.Writer, opts Markdown
 			continue
 		}
 		if page.Number != last+1 {
+			if err := emit(carry.held()); err != nil {
+				return err
+			}
 			carry = nil
 		}
 		last = page.Number
 		text, joins, tail, err := page.markdown(ctx, opts, carry)
 		if err != nil {
+			return err
+		}
+		// What the page before held back, as this page has left it.
+		if err := emit(carry.held()); err != nil {
 			return err
 		}
 		carry = tail
@@ -117,12 +133,13 @@ func (d *Document) WriteMarkdown(ctx context.Context, w io.Writer, opts Markdown
 			_, err := fmt.Fprintf(w, "\n<!-- output limit reached: stopped before page %d -->\n", page.Number)
 			return err
 		}
-		n, err := io.WriteString(w, out.String())
-		if err != nil {
+		if err := emit(out.String()); err != nil {
 			return err
 		}
-		written += n
 		first = false
+	}
+	if err := emit(carry.held()); err != nil {
+		return err
 	}
 	return ctx.Err()
 }
@@ -179,6 +196,75 @@ type tableTail struct {
 	header  []string
 	numeric []bool // which cells of its last row hold figures
 	width   float64
+	x0      float64 // its left edge
+	// With page markers off, the table's last row is held back from the
+	// page's text, with the notes after it that say the table goes on, so
+	// that the page after can join the rest of a cell to the row and leave
+	// the notes out. last is nil when nothing is held.
+	last  []string
+	notes []string
+}
+
+// held returns what the page holds back, as Markdown: the table's last row
+// and the notes after it.
+func (t *tableTail) held() string {
+	if t == nil || t.last == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(pipeTable(nil, [][]string{t.last}))
+	b.WriteString("\n")
+	for _, n := range t.notes {
+		b.WriteString("\n")
+		b.WriteString(n)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// restOfCell reports whether row, the first row of a table that goes on
+// from the page before, is the rest of a cell of last, the row that page
+// ended with: text in one cell only, not the first, under a cell of last
+// that has text. Figures make a row of their own, as a second line of
+// figures or a total under its label does.
+func restOfCell(last, row []string) bool {
+	if len(row) != len(last) || len(row) < 2 || row[0] != "" {
+		return false
+	}
+	at := -1
+	for c, cell := range row {
+		if cell == "" {
+			continue
+		}
+		if at >= 0 {
+			return false
+		}
+		at = c
+	}
+	return at > 0 && last[at] != "" && !numericCell(row[at])
+}
+
+// continuedNote reports whether text is a short note that says a table
+// goes on: "Continued on next page" or "Footnotes continued on next page"
+// under it, "Table 3 (continued)" or "Table 3—Continued" over the rest of
+// it. The word starts or ends the note, or says where the table goes on,
+// so that a sentence such as "The trend continued in 2024." is no note.
+func continuedNote(text string) bool {
+	if len(strings.Fields(text)) > 20 {
+		return false
+	}
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && r != '\'' && r != '’'
+	})
+	for i, w := range words {
+		switch w {
+		case "continued", "continues", "cont", "cont'd", "cont’d":
+			if i == 0 || i == len(words)-1 || words[i+1] == "on" || words[i+1] == "from" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // continues reports whether the table a page starts with, given by its
@@ -204,6 +290,141 @@ func (t *tableTail) continues(header []string, rows [][]string, width float64) (
 		}
 	}
 	return false, figures > 0 && same*5 >= len(t.header)*4
+}
+
+// restAtTop finds the rest of a cell at the top of a page that does not
+// repeat the header of its table: lines that come before anything else on
+// the page and stand under one column of the page's first table, set from
+// the left of that column, when the table has the columns and the place of
+// the table the page before ended with. It returns the table, by index, a
+// row of it with the lines in their cell, and the lines, by block and line.
+func restAtTop(blocks []Block, tables []Table, carry *tableTail, furniture bool) (int, []string, map[[2]int]bool) {
+	if carry == nil || len(tables) == 0 {
+		return -1, nil, nil
+	}
+	type at struct{ block, line int }
+	var lines []at
+	k := -1
+find:
+	for i, b := range blocks {
+		if b.Furniture && !furniture {
+			continue
+		}
+		for j, l := range b.Lines {
+			for _, w := range l.Words {
+				for n := range tables {
+					if inside(w.Box, tables[n].Box) {
+						k = n
+						break find
+					}
+				}
+			}
+			if b.Angle != 0 {
+				return -1, nil, nil
+			}
+			lines = append(lines, at{i, j})
+		}
+	}
+	if k < 0 || len(lines) == 0 {
+		return -1, nil, nil
+	}
+	t := &tables[k]
+	header, _ := t.headed()
+	rows := t.rows()
+	width := t.Box.X1 - t.Box.X0
+	if header == nil || len(rows) == 0 || len(header) != len(carry.header) || len(rows[0]) != len(carry.header) || slices.Equal(header, carry.header) ||
+		math.Abs(width-carry.width) > 0.05*carry.width || math.Abs(t.Box.X0-carry.x0) > 0.05*carry.width {
+		return -1, nil, nil
+	}
+	// The columns, and the left edge of the text in each, from the
+	// table's words. A column is shown when a cell in it has text.
+	x0, x1 := make([]float64, t.Cols), make([]float64, t.Cols)
+	left, shown := make([]float64, t.Cols), make([]bool, t.Cols)
+	for c := range x0 {
+		x0[c], x1[c], left[c] = math.Inf(1), math.Inf(-1), math.Inf(1)
+	}
+	for _, cell := range t.Cells {
+		if cell.Col < 0 || cell.Col >= t.Cols {
+			continue
+		}
+		if strings.TrimSpace(cell.Text) != "" {
+			shown[cell.Col] = true
+		}
+		if max(1, cell.ColSpan) == 1 {
+			x0[cell.Col], x1[cell.Col] = math.Min(x0[cell.Col], cell.Box.X0), math.Max(x1[cell.Col], cell.Box.X1)
+		}
+	}
+	for _, b := range blocks {
+		for _, l := range b.Lines {
+			for _, w := range l.Words {
+				if !inside(w.Box, t.Box) {
+					continue
+				}
+				mid := (w.Box.X0 + w.Box.X1) / 2
+				for c := range x0 {
+					if mid >= x0[c] && mid <= x1[c] {
+						left[c] = math.Min(left[c], w.Box.X0)
+						break
+					}
+				}
+			}
+		}
+	}
+	col := -1
+	var texts []string
+	for n, a := range lines {
+		l := blocks[a.block].Lines[a.line]
+		h := l.Box.Y1 - l.Box.Y0
+		// The line starts where the text of a column does, and ends
+		// before the next column, or for the last column about where the
+		// table of the page before ends: that edge is only its longest
+		// line, where the table is found by alignment.
+		c := 0
+		for c < t.Cols && math.Abs(l.Box.X0-left[c]) > h/2 {
+			c++
+		}
+		if c == t.Cols || (col >= 0 && c != col) {
+			return -1, nil, nil
+		}
+		end := carry.x0 + 1.1*carry.width
+		for n := c + 1; n < t.Cols; n++ {
+			if !math.IsInf(x0[n], 1) {
+				end = math.Min(end, x0[n])
+				break
+			}
+		}
+		if l.Box.X1 > end {
+			return -1, nil, nil
+		}
+		// The lines follow each other and the table, as the lines of a cell.
+		next := t.Box.Y0
+		if n+1 < len(lines) {
+			next = blocks[lines[n+1].block].Lines[lines[n+1].line].Box.Y0
+		}
+		if gap := next - l.Box.Y1; gap < -1 || gap > 1.5*h {
+			return -1, nil, nil
+		}
+		col = c
+		texts = append(texts, l.Text())
+	}
+	// The cell's place among the columns shown, which is not the first.
+	place := 0
+	for c := range col {
+		if shown[c] {
+			place++
+		}
+	}
+	text := cellLine(strings.Join(texts, "\n"))
+	if place == 0 || !shown[col] || numericCell(text) {
+		return -1, nil, nil
+	}
+	row := make([]string, len(rows[0]))
+	row[place] = text
+	taken := make(map[[2]int]bool, len(lines))
+	for _, a := range lines {
+		taken[[2]int{a.block, a.line}] = true
+	}
+	return k, row, taken
 }
 
 func numericCell(s string) bool {
@@ -262,11 +483,14 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 	var out strings.Builder
 	prevList, wrote, joins := false, false, false
 	var tail *tableTail
-	write := func(text string, list bool) {
-		if strings.TrimSpace(text) == "" {
-			return
-		}
-		if wrote {
+	// With page markers off, the parts of a table on pages that follow
+	// each other are joined, and what the page ends with is held back.
+	hold := opts.OmitPageMarkers
+	// Notes at the top of the page that say a table goes on, kept back
+	// while the table the page before ended with may go on here.
+	var pending []string
+	emit := func(text string, list bool) {
+		if out.Len() > 0 {
 			// List items sit together; everything else is set apart.
 			if list && prevList {
 				out.WriteString("\n")
@@ -275,9 +499,46 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 			}
 		}
 		out.WriteString(text)
-		wrote, prevList, tail = true, list, nil
+		wrote, prevList = true, list
 	}
-	writeTable := func(t *Table) {
+	// put writes text after what is kept back, which then stands.
+	put := func(text string, list bool) {
+		for _, n := range pending {
+			emit(n, false)
+		}
+		pending = nil
+		if tail != nil && tail.last != nil {
+			if out.Len() > 0 {
+				out.WriteString("\n")
+			}
+			out.WriteString(pipeTable(nil, [][]string{tail.last}))
+			wrote, prevList = true, false
+			for _, n := range tail.notes {
+				emit(n, false)
+			}
+		}
+		if text != "" {
+			emit(text, list)
+		}
+		tail = nil
+	}
+	write := func(text string, list bool) {
+		if strings.TrimSpace(text) == "" {
+			return
+		}
+		if !list && continuedNote(text) {
+			switch {
+			case tail != nil && tail.last != nil:
+				tail.notes = append(tail.notes, text)
+				return
+			case hold && carry != nil && !wrote:
+				pending = append(pending, text)
+				return
+			}
+		}
+		put(text, list)
+	}
+	writeTable := func(t *Table, lead []string) {
 		header, body := t.headed()
 		if header == nil {
 			return
@@ -286,27 +547,64 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 		// the page before and has no header of its own.
 		rows := t.rows()
 		width := t.Box.X1 - t.Box.X0
-		text := ""
-		if repeated, ok := carry.continues(header, rows, width); ok && !wrote {
+		repeated, ok := carry.continues(header, rows, width)
+		if lead != nil {
+			repeated, ok = false, true
+		}
+		joined := false
+		if ok && !wrote {
 			// The table the page before ended with goes on here.
 			header = carry.header
 			if !repeated {
 				body = rows
 			}
-			if opts.OmitPageMarkers {
-				// Nothing stands between the two parts: add the rows.
-				text, joins = pipeTable(nil, body), true
+			if lead != nil {
+				body = append([][]string{lead}, body...)
+			}
+			if hold {
+				// Nothing stands between the two parts but notes that say
+				// the table goes on: they are left out, and the rows
+				// added, the rest of a cell to the cell it goes on from.
+				joined, joins, pending, wrote = true, true, nil, true
+				if carry.last != nil {
+					carry.notes = nil
+					if len(body) > 0 && restOfCell(carry.last, body[0]) {
+						for c, cell := range body[0] {
+							if cell != "" {
+								carry.last[c] = joinCell(carry.last[c], cell)
+							}
+						}
+						body = body[1:]
+					}
+				}
 			}
 		}
-		if text == "" {
-			text = pipeTable(header, body)
+		var last []string
+		switch {
+		case !hold:
+		case len(body) > 0:
+			last, body = body[len(body)-1], body[:len(body)-1]
+		case joined:
+			// Every row went into the row of the page before, which this
+			// page now holds instead: the cell may go on over the next
+			// page too.
+			last, carry.last = carry.last, nil
 		}
-		write(text, false)
-		tail = &tableTail{header: header, width: width, numeric: make([]bool, len(header))}
+		if joined {
+			if len(body) > 0 {
+				put(pipeTable(nil, body), false)
+			}
+		} else {
+			put(pipeTable(header, body), false)
+		}
+		tail = &tableTail{header: header, width: width, x0: t.Box.X0, numeric: make([]bool, len(header)), last: last}
 		for c, cell := range rows[len(rows)-1] {
 			tail.numeric[c] = numericCell(cell)
 		}
 	}
+	// The rest of a cell at the top of a page that does not repeat the
+	// header, which goes into the table as its first row.
+	at, lead, taken := restAtTop(blocks, tables, carry, opts.Furniture)
 	shown := make([]bool, len(tables))
 	for i := range blocks {
 		b := &blocks[i]
@@ -337,7 +635,11 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 			}
 			rest.Lines, rest.Kind, rest.Level, rest.Marker = nil, Paragraph, 0, ""
 		}
-		for _, l := range b.Lines {
+		for j, l := range b.Lines {
+			if taken[[2]int{i, j}] {
+				whole = false
+				continue
+			}
 			kept := l.Words[:0:0]
 			for _, w := range l.Words {
 				k := tableAt(w.Box)
@@ -348,7 +650,11 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 				whole = false
 				if !shown[k] {
 					flush()
-					writeTable(&tables[k])
+					if k == at {
+						writeTable(&tables[k], lead)
+					} else {
+						writeTable(&tables[k], nil)
+					}
 					shown[k] = true
 				}
 			}
@@ -367,6 +673,9 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 			}
 		}
 		flush()
+	}
+	for _, n := range pending {
+		emit(n, false)
 	}
 	if !wrote {
 		if scanned, err := p.Scanned(ctx); err != nil {

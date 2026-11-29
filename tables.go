@@ -230,29 +230,33 @@ func (t Table) rows() [][]string {
 
 // cellLine puts the text of a cell on one line.
 func cellLine(text string) string {
-	lines := strings.Split(text, "\n")
 	out := ""
-	for _, l := range lines {
-		l = strings.TrimSpace(l)
-		switch {
-		case l == "":
-		case out == "":
-			out = l
-		default:
-			// A word hyphenated across the lines of a cell.
-			last := out[strings.LastIndexByte(out, ' ')+1:]
-			first, rest, _ := strings.Cut(l, " ")
-			if stem, ok := layout.Hyphenated(last, first); ok {
-				out = out[:len(out)-len(last)] + stem + first
-				if rest != "" {
-					out += " " + rest
-				}
-			} else {
-				out += " " + l
-			}
-		}
+	for _, l := range strings.Split(text, "\n") {
+		out = joinCell(out, strings.TrimSpace(l))
 	}
 	return strings.ReplaceAll(out, "|", "\\|")
+}
+
+// joinCell joins the text of a cell to more of it, from its next line or
+// from the next page, with a space, or with none where a word is
+// hyphenated across the two.
+func joinCell(out, l string) string {
+	switch {
+	case l == "":
+		return out
+	case out == "":
+		return l
+	}
+	last := out[strings.LastIndexByte(out, ' ')+1:]
+	first, rest, _ := strings.Cut(l, " ")
+	if stem, ok := layout.Hyphenated(last, first); ok {
+		out = out[:len(out)-len(last)] + stem + first
+		if rest != "" {
+			out += " " + rest
+		}
+		return out
+	}
+	return out + " " + l
 }
 
 // pipeTable writes a header row and data rows as a Markdown table. With a
