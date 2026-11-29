@@ -111,6 +111,32 @@ func TestSimpleFontEncodings(t *testing.T) {
 		}
 	})
 
+	t.Run("symbol fonts not embedded ignore a standard encoding", func(t *testing.T) {
+		zapf := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats /Encoding /WinAnsiEncoding >>`
+		})
+		if text, _ := decode(zapf, []byte("34")); text != "✓✔" {
+			t.Errorf("ZapfDingbats declared WinAnsi: text = %+q", text)
+		}
+		sym := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /Symbol
+				/Encoding << /BaseEncoding /StandardEncoding /Differences [66 /A] >> >>`
+		})
+		// a comes from the font's own encoding, B is renamed A.
+		if text, _ := decode(sym, []byte("aB")); text != "αA" {
+			t.Errorf("Symbol declared Standard: text = %+q", text)
+		}
+		// An embedded font named Symbol is taken at its word.
+		embedded := load(t, func(b *pdftest.Builder) string {
+			file := b.AddStream("<< >>", []byte("not a real program"))
+			desc := b.Add(fmt.Sprintf("<< /Type /FontDescriptor /FontName /SymbolMT /Flags 32 /FontFile2 %d 0 R >>", file))
+			return fmt.Sprintf("<< /Type /Font /Subtype /TrueType /BaseFont /SymbolMT /Encoding /WinAnsiEncoding /FontDescriptor %d 0 R >>", desc)
+		})
+		if text, _ := decode(embedded, []byte("a")); text != "a" {
+			t.Errorf("embedded SymbolMT declared WinAnsi: text = %+q", text)
+		}
+	})
+
 	t.Run("encoding from an embedded Type 1 font program", func(t *testing.T) {
 		fnt := load(t, func(b *pdftest.Builder) string {
 			program := "%!PS-AdobeFont-1.0: CMR10\n/FontName /CMR10 def\n/Encoding 256 array\n0 1 255 {1 index exch /.notdef put} for\n" +
@@ -126,6 +152,51 @@ func TestSimpleFontEncodings(t *testing.T) {
 		}
 		if !fnt.Symbolic {
 			t.Error("descriptor flags not read")
+		}
+	})
+
+	t.Run("TeX fonts: brace tips, blackboard capitals, diagram fonts", func(t *testing.T) {
+		cmex := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+CMEX10
+				/Encoding << /Differences [12 /vextendsingle 122 /bracehtipdownleft /bracehtipdownright] >> >>`
+		})
+		// The tips of a brace draw no character; they are mapped, with no
+		// text.
+		if text, _ := decode(cmex, []byte{12, 122, 123}); text != "|" {
+			t.Errorf("CMEX10 text = %+q, want \"|\"", text)
+		}
+		if cmex.Unmapped != 0 {
+			t.Errorf("CMEX10 Unmapped = %d", cmex.Unmapped)
+		}
+		msbm := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+MSBM10
+				/Encoding << /Differences [65 /A 82 /R 32 /notexistential 64 /subsetnoteql] >> >>`
+		})
+		if text, _ := decode(msbm, []byte("RA @")); text != "ℝ𝔸∄⊊" {
+			t.Errorf("MSBM10 text = %+q", text)
+		}
+		// Another font naming its glyphs the same way keeps its letters.
+		cmr := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type1 /BaseFont /CMR10 /Encoding << /Differences [82 /R] >> >>`
+		})
+		if text, _ := decode(cmr, []byte("R")); text != "R" {
+			t.Errorf("CMR10 text = %+q", text)
+		}
+		for _, name := range []string{"LINE10", "XYATIP10", "ABCDEF+XYBTIP-Medium", "LCIRCLE10"} {
+			fnt := load(t, func(b *pdftest.Builder) string {
+				return `<< /Type /Font /Subtype /Type1 /BaseFont /` + name + ` /Encoding << /Differences [32 /d32 /a1] >> >>`
+			})
+			if text, _ := decode(fnt, []byte{32, 33}); text != "" || fnt.Unmapped != 0 {
+				t.Errorf("%s text = %+q, Unmapped %d", name, text, fnt.Unmapped)
+			}
+		}
+		// Glyphs named like those of a diagram font, in a font that is not
+		// one, are still unknown.
+		other := load(t, func(b *pdftest.Builder) string {
+			return `<< /Type /Font /Subtype /Type3 /FontMatrix [0.001 0 0 0.001 0 0] /Encoding << /Differences [65 /a1] >> >>`
+		})
+		if text, _ := decode(other, []byte("A")); text != string(rune(0xFFFD)) {
+			t.Errorf("Type 3 text = %+q", text)
 		}
 	})
 

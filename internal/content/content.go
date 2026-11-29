@@ -14,6 +14,8 @@ import (
 	"errors"
 	"io"
 	"math"
+	"strings"
+	"unicode"
 
 	"github.com/gomcpgo/unpdf/internal/font"
 	"github.com/gomcpgo/unpdf/internal/pdfobj"
@@ -523,8 +525,12 @@ func (in *Interp) pushMark(tag pdfobj.Name, props pdfobj.Dict) {
 		if id, ok := in.f.Int(in.ctx, props["MCID"]); ok && id >= 0 && id < 1<<31 && in.depth == 0 {
 			m.mcid = int(id)
 		}
+		// Text that says it could not be told is no replacement: some
+		// producers write U+FFFD there over glyphs that decode well.
 		if s, ok := in.f.String(in.ctx, props["ActualText"]); ok {
-			m.hasActual, m.actual = true, pdfobj.DecodeText(s)
+			if t := pdfobj.DecodeText(s); !strings.ContainsRune(t, unicode.ReplacementChar) {
+				m.hasActual, m.actual = true, t
+			}
 		}
 	}
 	in.marks = append(in.marks, m)
