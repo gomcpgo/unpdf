@@ -673,15 +673,142 @@ func TestCellContinuedOverThePage(t *testing.T) {
 		t.Errorf("grid = %q, confidence %.2f", got, tables[0].Confidence)
 	}
 	// In Markdown the rest of the cell is a row of the table, under the
-	// header both pages have, and not a paragraph before it.
-	md, _ := doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
-	wantMD := "| Category | Subcategories |\n| --- | --- |\n" +
-		"| Govern | Policies and procedures are in place across the organisation, and those who carry them out know |\n" +
-		"|  | them well and have been trained in them, which is checked every year by someone from outside the team. |\n" +
-		"| Map | The context is established and understood by all who work on the system. |\n" +
+	// header both pages have, and not a paragraph before it. With page
+	// markers off the two parts of the cell are one.
+	head := "| Category | Subcategories |\n| --- | --- |\n"
+	govern := "| Govern | Policies and procedures are in place across the organisation, and those who carry them out know"
+	rest := "them well and have been trained in them, which is checked every year by someone from outside the team. |\n"
+	others := "| Map | The context is established and understood by all who work on the system. |\n" +
 		"| Measure | Risks are assessed with methods fit for them and are tracked over time. |\n"
-	if md != wantMD {
+	md, _ := doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
+	if want := head + govern + " " + rest + others; md != want {
 		t.Errorf("Markdown:\n%s", md)
+	}
+	md, _ = doc.Markdown(ctx, MarkdownOptions{})
+	if want := "<!-- page 1 -->\n\n" + head + govern + " |\n\n<!-- page 2 -->\n\n" + head + "|  | " + rest + others; md != want {
+		t.Errorf("Markdown with page markers:\n%s", md)
+	}
+
+	// Notes that say the table goes on, under the first part and over the
+	// second, are left out when the parts are joined, and kept when the
+	// pages are marked.
+	caption := cells(740, 72, "Table 1: How risks are governed")
+	doc = pagesOf(t, caption+first+cells(640, 400, "Continued on next page"),
+		cells(740, 72, "Table 1: How risks are governed (continued)")+second)
+	md, _ = doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
+	if want := "Table 1: How risks are governed\n\n" + head + govern + " " + rest + others; md != want {
+		t.Errorf("Markdown with notes between:\n%s", md)
+	}
+	md, _ = doc.Markdown(ctx, MarkdownOptions{})
+	if want := govern + " |\n\nContinued on next page\n\n<!-- page 2 -->\n\nTable 1: How risks are governed (continued)\n\n" + head; !strings.Contains(md, want) {
+		t.Errorf("notes dropped from the marked pages:\n%s", md)
+	}
+	// A note followed by other text ends the table: nothing is joined.
+	doc = pagesOf(t, caption+first+cells(640, 400, "Continued on next page")+cells(600, 72, "Footnotes follow the table."),
+		cells(740, 72, "Table 1: How risks are governed (continued)")+second)
+	md, _ = doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
+	if want := govern + " |\n\nContinued on next page\n\nFootnotes follow the table.\n\nTable 1: How risks are governed (continued)\n\n" + head + "|  | " + rest; !strings.Contains(md, want) {
+		t.Errorf("joined over text that is not a note:\n%s", md)
+	}
+
+	// A cell that runs over three pages: the second has nothing else. It
+	// is set lower, or its header would be a running head of the three.
+	// The pages are drawn as grids, or two rows with one cell would be no
+	// table; a grid of two rows is still found with little confidence.
+	grid := func(top, bottom int) string {
+		return fmt.Sprintf("66 %[1]d m 66 %[2]d l S 190 %[1]d m 190 %[2]d l S 500 %[1]d m 500 %[2]d l S ", top, bottom)
+	}
+	middle := grid(652, 604) + rule(652) + cells(640, 72, "Category", 200, "Subcategories") + rule(634) +
+		cells(622, 200, "them well and have been trained in them, which") +
+		cells(610, 200, "is checked every year by someone from outside") + rule(604)
+	third := grid(712, 616) + rule(712) + cells(700, 72, "Category", 200, "Subcategories") + rule(694) +
+		cells(682, 200, "the team.") + rule(676) +
+		cells(664, 72, "Map", 200, "The context is established and understood by") +
+		cells(652, 200, "all who work on the system.") + rule(646) +
+		cells(634, 72, "Measure", 200, "Risks are assessed with methods fit for them") +
+		cells(622, 200, "and are tracked over time.") + rule(616)
+	doc = pagesOf(t, grid(712, 664)+first, middle, third)
+	md, _ = doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true, MinTableConfidence: 0.3})
+	if want := head + govern + " " + rest + others; md != want {
+		t.Errorf("Markdown over three pages:\n%s", md)
+	}
+}
+
+func TestRestOfCellAtTopOfPage(t *testing.T) {
+	// A table found by alignment, with no rules, whose second page does
+	// not repeat the header and starts with the rest of the last cell of
+	// the first.
+	first := cells(730, 72, "Term", 200, "Meaning") +
+		cells(712, 72, "Audit", 200, "A review of the records kept by a team, made by") +
+		cells(700, 200, "someone from outside it.") +
+		cells(682, 72, "Budget", 200, "The money set aside for a year of work.") +
+		cells(664, 72, "Control", 200, "A step taken to keep a risk within the bounds") +
+		cells(652, 200, "the organisation has set for it, which is written")
+	rest := cells(730, 200, "down and checked by the people who own the risk") + cells(718, 200, "every year.")
+	second := cells(700, 72, "Ledger", 200, "The book in which every payment is entered.") +
+		cells(682, 72, "Policy", 200, "A rule the organisation has agreed to follow,") +
+		cells(670, 200, "with the reasons for it.") +
+		cells(652, 72, "Review", 200, "A look back at work done, to learn from it.")
+	opts := MarkdownOptions{OmitPageMarkers: true, MinTableConfidence: 0.4}
+	head := "| Term | Meaning |\n| --- | --- |\n"
+	control := "| Control | A step taken to keep a risk within the bounds the organisation has set for it, which is written"
+	more := "down and checked by the people who own the risk every year. |\n"
+	others := "| Ledger | The book in which every payment is entered. |\n" +
+		"| Policy | A rule the organisation has agreed to follow, with the reasons for it. |\n" +
+		"| Review | A look back at work done, to learn from it. |\n"
+
+	doc := pagesOf(t, first, rest+second)
+	md, _ := doc.Markdown(ctx, opts)
+	if want := control + " " + more + others; !strings.Contains(md, want) || strings.Count(md, "| Term |") != 1 {
+		t.Errorf("Markdown:\n%s", md)
+	}
+	// With page markers, the rest of the cell is the first row of the
+	// table on its page, under the header of the page before.
+	opts.OmitPageMarkers = false
+	md, _ = doc.Markdown(ctx, opts)
+	if want := "<!-- page 2 -->\n\n" + head + "|  | " + more + others; !strings.Contains(md, want) {
+		t.Errorf("Markdown with page markers:\n%s", md)
+	}
+	opts.OmitPageMarkers = true
+
+	// Lines that do not stand as the rest of a cell stay where they are:
+	// a title across the columns, a line under the first column, or
+	// across it into the next, a line that runs on past the table, lines
+	// under two columns, a line set apart from the table, figures.
+	for _, top := range []string{
+		cells(730, 150, "Terms used in this report, from L to R"),
+		cells(718, 200, "down and checked by the people who own the risk, and by the board, once a year"),
+		cells(718, 72, "Summary"),
+		cells(718, 72, "down and checked by the people who own the risk"),
+		cells(730, 72, "Summary") + cells(718, 200, "every year."),
+		cells(760, 200, "down and checked by the people who own the risk"),
+		cells(718, 200, "1,250.00"),
+	} {
+		doc := pagesOf(t, first, top+second)
+		md, _ := doc.Markdown(ctx, opts)
+		if !strings.Contains(md, control+" |\n\n") {
+			t.Errorf("taken into the table:\n%s", md)
+		}
+	}
+}
+
+func TestRestOfCellNotJoined(t *testing.T) {
+	// A first row with an empty first cell is a row of its own when it
+	// holds figures, or text in more than one cell.
+	rule := func(y int) string { return fmt.Sprintf("0.5 w 66 %d m 500 %d l S ", y, y) }
+	header := rule(712) + cells(700, 72, "Item", 200, "Note", 350, "Amount") + rule(694)
+	first := header + cells(682, 72, "Rent", 200, "Paid in advance", 350, "1,200") + rule(676) +
+		cells(664, 72, "Power", 200, "Billed each month", 350, "310") + rule(658)
+	for _, tc := range []struct{ name, row, want string }{
+		{"figures", cells(682, 350, "45"), "|  |  | 45 |"},
+		{"two cells", cells(682, 200, "Estimated", 350, "45"), "|  | Estimated | 45 |"},
+	} {
+		second := header + tc.row + rule(676) + cells(664, 72, "Water", 200, "Billed each quarter", 350, "95") + rule(658)
+		doc := pagesOf(t, first, second)
+		md, _ := doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
+		if want := "| Power | Billed each month | 310 |\n" + tc.want + "\n| Water |"; !strings.Contains(md, want) {
+			t.Errorf("%s: joined:\n%s", tc.name, md)
+		}
 	}
 }
 

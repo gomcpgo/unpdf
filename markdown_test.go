@@ -221,3 +221,21 @@ func TestContentsLinesKeepTheirBreaks(t *testing.T) {
 		}
 	}
 }
+
+func TestContinuedNote(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Continued on next page":                            true,
+		"Footnotes continued on next page.":                 true,
+		"Table 1: Categories and subcategories (Continued)": true,
+		"Table 5-1. Chief Counsel Workload—Continued":       true,
+		"(cont'd)":                     true,
+		"Continued from previous page": true,
+		"The trend continued in 2024.": false,
+		"Footnotes at end of table.":   false,
+		"This note is a good deal too long to be one that only says that the table it stands under is continued": false,
+	} {
+		if got := continuedNote(text); got != want {
+			t.Errorf("continuedNote(%q) = %v", text, got)
+		}
+	}
+}
