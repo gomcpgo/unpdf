@@ -157,6 +157,48 @@ func (b *box) add(x, y float64) {
 	b.x1, b.y1 = math.Max(b.x1, x), math.Max(b.y1, y)
 }
 
+// hides reports whether the clipping box hides the glyph. Clips are often
+// drawn tight around the text they frame, so there is slack: half the font
+// size across the line, where the baseline may lie right on the edge of the
+// box, and along the line a glyph is hidden only when all of it is outside.
+// A tenth of its width at either end does not count: that is the white
+// space beside the glyph, not the glyph.
+func (c *box) hides(g *Glyph) bool {
+	if mx, my := g.X+g.DX/2, g.Y+g.DY/2; mx >= c.x0 && mx <= c.x1 && my >= c.y0 && my <= c.y1 {
+		return false
+	}
+	slack := g.Size / 2
+	// The slack is across the line: all of it in y for text that runs
+	// along x, and the other way round.
+	sx, sy := slack*math.Abs(g.UY), slack*math.Abs(g.UX)
+	if g.DX == 0 && g.DY == 0 {
+		// The font gave no width, so there is only the point the glyph
+		// starts at to go by.
+		sx, sy = slack, slack
+	}
+	x0, y0, x1, y1 := c.x0-sx, c.y0-sy, c.x1+sx, c.y1+sy
+	// Does the glyph's stretch of the baseline, less a tenth at each end,
+	// pass through the box?
+	ax, ay := g.X+0.1*g.DX, g.Y+0.1*g.DY
+	dx, dy := 0.8*g.DX, 0.8*g.DY
+	lo, hi := 0.0, 1.0
+	for _, s := range [2][4]float64{{ax, dx, x0, x1}, {ay, dy, y0, y1}} {
+		a, d, from, to := s[0], s[1], s[2], s[3]
+		if d == 0 {
+			if a < from || a > to {
+				return true
+			}
+			continue
+		}
+		t0, t1 := (from-a)/d, (to-a)/d
+		if t0 > t1 {
+			t0, t1 = t1, t0
+		}
+		lo, hi = math.Max(lo, t0), math.Min(hi, t1)
+	}
+	return lo > hi
+}
+
 type gstate struct {
 	clip                 box // the clipping path's bounding box, if any
 	ctm                  Matrix
@@ -757,11 +799,7 @@ func (in *Interp) show(s []byte) {
 			in.tm = Matrix{1, 0, 0, 1, w + spacing*g.th, 0}.Mul(in.tm)
 		}
 		if c := g.clip; c.set {
-			// Judge by the middle of the glyph, with some slack: clips are
-			// often drawn tight around the text they frame.
-			mx, my := out.X+out.DX/2, out.Y+out.DY/2
-			slack := out.Size / 2
-			out.Clipped = mx < c.x0-slack || mx > c.x1+slack || my < c.y0-slack || my > c.y1+slack
+			out.Clipped = c.hides(out)
 		}
 		if actual != nil {
 			out.Replaced, out.Mapped = true, true

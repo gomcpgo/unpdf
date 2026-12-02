@@ -218,6 +218,61 @@ func TestImageClipping(t *testing.T) {
 	}
 }
 
+func TestClippedGlyphs(t *testing.T) {
+	fx := newFixture(t, nil)
+	// A clip from 100 to 200 across and from 100 to 120 up. Courier at 10
+	// points: every glyph is 6 wide, and the slack is 5.
+	const clip = "100 100 100 20 re W n "
+	tests := []struct {
+		name, text string
+		clipped    bool
+	}{
+		{"inside", "BT /F2 10 Tf 150 105 Td (A) Tj ET", false},
+		{"far outside", "BT /F2 10 Tf 50 105 Td (A) Tj ET", true},
+		// Along the line a glyph shows when part of it is inside the clip,
+		// and not when all of it is outside, however near.
+		{"half inside", "BT /F2 10 Tf 96 105 Td (A) Tj ET", false},
+		{"all outside, by less than the slack", "BT /F2 10 Tf 93 105 Td (A) Tj ET", true},
+		{"all outside at the far end", "BT /F2 10 Tf 201 105 Td (A) Tj ET", true},
+		// The outer tenth of a glyph's width is white space beside it.
+		{"an eighth inside", "BT /F2 10 Tf 94.9 105 Td (A) Tj ET", false},
+		{"a twentieth inside", "BT /F2 10 Tf 94.3 105 Td (A) Tj ET", true},
+		// Across the line there is slack: the baseline may be on the edge.
+		{"baseline under the clip, within the slack", "BT /F2 10 Tf 150 96 Td (A) Tj ET", false},
+		{"baseline under the clip, beyond the slack", "BT /F2 10 Tf 150 94 Td (A) Tj ET", true},
+		{"baseline over the clip, within the slack", "BT /F2 10 Tf 150 124 Td (A) Tj ET", false},
+		// A glyph of no width has only its starting point to go by, and
+		// the slack holds along the line too.
+		{"no width, within the slack", "BT /F2 10 Tf 0 Tz 96 105 Td (A) Tj ET", false},
+		{"no width, beyond the slack", "BT /F2 10 Tf 0 Tz 94 105 Td (A) Tj ET", true},
+		// Text that runs up the page: along is up, across is sideways.
+		{"upward, all below the clip", "BT /F2 10 Tf 0 1 -1 0 150 93 Tm (A) Tj ET", true},
+		{"upward, half inside", "BT /F2 10 Tf 0 1 -1 0 150 96 Tm (A) Tj ET", false},
+		{"upward, beside the clip within the slack", "BT /F2 10 Tf 0 1 -1 0 204 105 Tm (A) Tj ET", false},
+		{"upward, beside the clip beyond the slack", "BT /F2 10 Tf 0 1 -1 0 206 105 Tm (A) Tj ET", true},
+		// A glyph wider than the clip, with both ends outside it.
+		{"across the whole clip", "BT /F2 400 Tf 30 105 Td (A) Tj ET", false},
+	}
+	for _, tt := range tests {
+		g, _ := fx.run("q " + clip + tt.text + " Q")
+		if len(g) != 1 || g[0].Clipped != tt.clipped {
+			t.Errorf("%s: clipped = %v, want %v", tt.name, len(g) == 1 && g[0].Clipped, tt.clipped)
+		}
+	}
+	// A word that runs out of its clip loses the letters that are out of
+	// sight and keeps the one the edge cuts through.
+	g, _ := fx.run("q " + clip + "BT /F2 10 Tf 180 105 Td (ABCDEF) Tj ET Q")
+	shown := ""
+	for _, gl := range g {
+		if !gl.Clipped {
+			shown += gl.Text
+		}
+	}
+	if shown != "ABCD" {
+		t.Errorf("a word cut by its clip shows %q", shown)
+	}
+}
+
 func TestInlineImages(t *testing.T) {
 	fx := newFixture(t, nil)
 	fx.res["ColorSpace"] = pdftest.Parse("<< /Named [/ICCBased 99 0 R] >>")

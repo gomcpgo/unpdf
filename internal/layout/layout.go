@@ -39,6 +39,12 @@ type Glyph struct {
 	Bold, Italic bool
 	// Artifact marks page furniture declared as such by the document.
 	Artifact bool
+	// Layer tells what is drawn over the page from the page's own text: 0
+	// for the page, and a number of its own for each thing laid on it, such
+	// as the appearance of an annotation. The glyphs of a layer come one
+	// after another. A layer whose words lie over the words of another is
+	// laid out by itself, so that the two are not read as one line.
+	Layer int32
 	// Group is the block the document's own structure puts the glyph in,
 	// or 0 when it says nothing. AnalyzeTagged keeps every group together.
 	Group int
@@ -124,6 +130,7 @@ type word struct {
 	bold, italic        bool
 	artifact            bool
 	rtl                 bool
+	layer               int32
 	text                string
 }
 
@@ -179,18 +186,26 @@ func Analyze(glyphs []Glyph) []Block {
 	// above all of it: the running head over a page of vertical text.
 	sort.SliceStable(angles, func(i, j int) bool { return len(groups[angles[i]]) > len(groups[angles[j]]) })
 	main := analyze(groups[angles[0]], angles[0])
+	var others []Block
+	for _, angle := range angles[1:] {
+		others = append(others, analyze(groups[angle], angle)...)
+	}
+	return around(main, others)
+}
+
+// around puts blocks that were laid out apart from the main text of the
+// page beside it: those that stand above all of it first, the rest last.
+func around(main, others []Block) []Block {
 	top := math.Inf(1)
 	for _, b := range main {
 		top = math.Min(top, b.Box.Y0)
 	}
 	var before, after []Block
-	for _, angle := range angles[1:] {
-		for _, b := range analyze(groups[angle], angle) {
-			if b.Box.Y1 <= top {
-				before = append(before, b)
-			} else {
-				after = append(after, b)
-			}
+	for _, b := range others {
+		if b.Box.Y1 <= top {
+			before = append(before, b)
+		} else {
+			after = append(after, b)
 		}
 	}
 	return append(append(before, main...), after...)
@@ -345,6 +360,43 @@ func analyze(glyphs []Glyph, angle int) []Block {
 	f := newFrame(angle)
 	words, spaces := f.buildWords(glyphs)
 	words = dropDuplicates(words)
+	over := overlaid(words)
+	if over == nil {
+		return f.blocks(words, spaces)
+	}
+	// Text laid over other text: a stamp across a paragraph, a magnifying
+	// glass that shows the words under it again. Each such layer is laid
+	// out by itself. Put into lines with what is under it, the letters of
+	// the two would be mixed.
+	pick := func(apart bool, layer int32) ([]*word, []spaceMark) {
+		var ws []*word
+		for _, w := range words {
+			if over[w.layer] == apart && (!apart || w.layer == layer) {
+				ws = append(ws, w)
+			}
+		}
+		var sp []spaceMark
+		for _, m := range spaces {
+			if over[m.layer] == apart && (!apart || m.layer == layer) {
+				sp = append(sp, m)
+			}
+		}
+		return ws, sp
+	}
+	main := f.blocks(pick(false, 0))
+	var others []Block
+	done := map[int32]bool{}
+	for _, w := range words {
+		if over[w.layer] && !done[w.layer] {
+			done[w.layer] = true
+			others = append(others, f.blocks(pick(true, w.layer))...)
+		}
+	}
+	return around(main, others)
+}
+
+// blocks lays out words that belong to one body of text.
+func (f frame) blocks(words []*word, spaces []spaceMark) []Block {
 	a := &analysis{words: words, spaces: spaces}
 	a.rtl = rtlShare(words)
 	var blocks []Block
@@ -356,6 +408,97 @@ func analyze(glyphs []Glyph, angle int) []Block {
 		blocks = append(blocks, f.buildBlocks(lines)...)
 	}
 	return blocks
+}
+
+// overlayBudget caps the comparisons made to find text laid over other
+// text. A page that needs more is laid out as one.
+const overlayBudget = 1 << 22
+
+// overlaid returns the layers whose words lie over the words of another
+// layer, or nil when there are none, as on nearly every page. Both layers
+// of such a pair are returned, each being held against every word that is
+// not its own, but for the page itself, layer 0, which is what the others
+// are laid on.
+//
+// Only words with a letter or a digit count. A value typed over a row of
+// dots or of underscores belongs on that line, and so does a tick over a
+// box.
+func overlaid(words []*word) map[int32]bool {
+	// The words of a layer follow one another. Find each layer's stretch
+	// and the box around it.
+	type stretch struct {
+		layer               int32
+		from, to            int
+		x0, x1, top, bottom float64
+	}
+	var layers []stretch
+	for i, w := range words {
+		if w.layer == 0 {
+			continue
+		}
+		if n := len(layers); n > 0 && layers[n-1].layer == w.layer && layers[n-1].to == i {
+			l := &layers[n-1]
+			l.to = i + 1
+			l.x0, l.x1 = math.Min(l.x0, w.x0), math.Max(l.x1, w.x1)
+			l.top, l.bottom = math.Min(l.top, w.top), math.Max(l.bottom, w.bottom)
+			continue
+		}
+		layers = append(layers, stretch{w.layer, i, i + 1, w.x0, w.x1, w.top, w.bottom})
+	}
+	if len(layers) == 0 {
+		return nil
+	}
+	var over map[int32]bool
+	budget := overlayBudget
+	for _, o := range words {
+		for k := range layers {
+			l := &layers[k]
+			if budget--; budget < 0 {
+				return over
+			}
+			if l.layer == o.layer || o.x1 <= l.x0 || o.x0 >= l.x1 || o.bottom <= l.top || o.top >= l.bottom {
+				continue
+			}
+			if over[l.layer] {
+				continue // known already
+			}
+			for _, w := range words[l.from:l.to] {
+				if budget--; budget < 0 {
+					return over
+				}
+				if !w.over(o) {
+					continue
+				}
+				if over == nil {
+					over = map[int32]bool{}
+				}
+				over[l.layer] = true
+				break
+			}
+		}
+	}
+	return over
+}
+
+// over reports whether two words cover part of the same place: by more
+// than leading set tight or a field set close to its label would explain.
+func (w *word) over(o *word) bool {
+	least := 0.3 * math.Min(w.size, o.size)
+	return math.Min(w.x1, o.x1)-math.Max(w.x0, o.x0) > least &&
+		math.Min(w.bottom, o.bottom)-math.Max(w.top, o.top) > least &&
+		w.wordy() && o.wordy()
+}
+
+// wordy reports whether the word has a letter or a digit in it.
+func (w *word) wordy() bool {
+	for _, p := range w.parts {
+		for _, r := range p.text {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Mark returns blocks with page furniture marked. test is asked about every
@@ -501,6 +644,11 @@ func (f frame) buildWords(glyphs []Glyph) ([]*word, []spaceMark) {
 		g := &glyphs[i]
 		x, y := f.in(g.X, g.Y)
 		adv := math.Max(g.Advance, 0)
+		if cur != nil && g.Layer != cur.layer {
+			// Another thing is being drawn: its text is its own.
+			finish(cur)
+			cur = nil
+		}
 		if g.Text == "" {
 			// A glyph without text of its own: part of the cluster of the
 			// glyph before it.
@@ -517,7 +665,7 @@ func (f frame) buildWords(glyphs []Glyph) ([]*word, []spaceMark) {
 			if width, ok := narrow[face{g.Font, g.Size}]; ok {
 				adv = math.Min(adv, width)
 			}
-			spaces = append(spaces, spaceMark{x + adv/2, y})
+			spaces = append(spaces, spaceMark{x + adv/2, y, g.Layer})
 			continue
 		}
 		if cur != nil && combining(g.Text) && math.Abs(y-cur.base) <= cur.size && x > cur.x0-cur.size && x < cur.x1+cur.size {
@@ -559,6 +707,7 @@ func (f frame) buildWords(glyphs []Glyph) ([]*word, []spaceMark) {
 			cur = newWord(word{
 				x0: x, x1: x, top: y - ascent*g.Size, bottom: y + descent*g.Size, base: y,
 				size: g.Size, font: g.Font, bold: g.Bold, italic: g.Italic, artifact: true,
+				layer: g.Layer,
 			})
 			words = append(words, cur)
 			curStart = len(arena)
@@ -646,6 +795,7 @@ type analysis struct {
 // spaceMark is the position of one space glyph: its middle, on a baseline.
 type spaceMark struct {
 	x, base float64
+	layer   int32
 }
 
 func (a *analysis) medianSize(idx []int) float64 {

@@ -331,6 +331,126 @@ func TestClustersAndDuplicates(t *testing.T) {
 	}
 }
 
+// layer marks glyphs as drawn over the page by annotation n.
+func layer(n int32, glyphs []Glyph) []Glyph {
+	for i := range glyphs {
+		glyphs[i].Layer = n
+	}
+	return glyphs
+}
+
+func TestLayers(t *testing.T) {
+	page := func() []Glyph {
+		return paragraph(100, 100, 10, 12, "The first line of the page", "and the second line of it")
+	}
+	join := func(parts ...[]Glyph) []Glyph {
+		var out []Glyph
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	tests := []struct {
+		name   string
+		glyphs []Glyph
+		want   []string
+	}{
+		// A stamp across the text, twice its size, a little off its
+		// baseline: it is read by itself, after the page.
+		{"a stamp over the text",
+			join(page(), layer(1, run(130, 103, 20, "PAID"))),
+			[]string{"The first line of the page\nand the second line of it", "PAID"}},
+		// The same glyphs drawn by the page itself are put into its line
+		// as before: nothing says they are another thing.
+		{"the same without a layer",
+			join(page(), run(130, 103, 20, "PAID")),
+			[]string{"The first PAID line of the page", "and the second line of it"}},
+		// A stamp that starts right where the page's last word ended is
+		// still not part of that word.
+		{"a stamp after the last word drawn",
+			join(run(118, 100, 10, "under"), run(100, 100, 10, "abc"), layer(1, run(115, 100, 10, "STAMP"))),
+			[]string{"abc under", "STAMP"}},
+		// A field's value beside its label is on the label's line.
+		{"a value beside its label",
+			join(run(100, 100, 10, "Name:"), layer(1, run(130, 100, 10, "Alice"))),
+			[]string{"Name: Alice"}},
+		// A value that touches its label, or the line above, overlaps it
+		// by too little to count.
+		{"a value close to its label",
+			join(run(100, 100, 10, "Name:"), layer(1, run(123, 100, 10, "Alice")), run(100, 108, 10, "Street")),
+			[]string{"Name:Alice\nStreet"}},
+		// A value typed over a row of dots stays on its line: dots are not
+		// words.
+		{"a value over leader dots",
+			join(run(100, 100, 10, "Name: ................"), layer(1, run(140, 101, 10, "Alice"))),
+			[]string{"Name: ................ Alice"}},
+		// A tick has no letters either, over a box or over a word.
+		{"a tick over a box",
+			join(run(100, 100, 10, "☐ Yes"), layer(1, run(100, 101, 10, "✓"))),
+			[]string{"☐ ✓ Yes"}},
+		{"a tick over a word",
+			join(run(100, 100, 10, "Yes No"), layer(1, run(104, 101, 10, "✓"))),
+			[]string{"Yes ✓ No"}},
+		// Two annotations over each other, clear of the page's text: each
+		// is read by itself, and before the page when above all its text.
+		{"two stamps over each other",
+			join(page(), layer(1, run(100, 300, 20, "FIRST STAMP")), layer(2, run(104, 305, 20, "SECOND ONE"))),
+			[]string{"The first line of the page\nand the second line of it", "FIRST STAMP", "SECOND ONE"}},
+		{"two stamps over each other, above the text",
+			join(page(), layer(1, run(100, 40, 20, "FIRST STAMP")), layer(2, run(104, 45, 20, "SECOND ONE"))),
+			[]string{"FIRST STAMP", "SECOND ONE", "The first line of the page\nand the second line of it"}},
+		// Only the layer that lies over text is taken out; another stays.
+		{"a stamp and a field",
+			join(run(100, 100, 10, "Name:"), layer(1, run(130, 100, 10, "Alice")), run(100, 130, 10, "Some text here"), layer(2, run(104, 133, 20, "PAID"))),
+			[]string{"Name: Alice", "Some text here", "PAID"}},
+		// The words of a layer stay together when only one lies over text.
+		{"a note half over the text",
+			join(run(100, 100, 10, "Some text here"), layer(1, paragraph(150, 102, 10, 12, "see the", "note"))),
+			[]string{"Some text here", "see the\nnote"}},
+	}
+	for _, tt := range tests {
+		if got := texts(Analyze(tt.glyphs)); !equal(got, tt.want) {
+			t.Errorf("%s:\n got %q\nwant %q", tt.name, got, tt.want)
+		}
+	}
+
+	// A space drawn by a layer that is read apart is not a space of the
+	// page: it does not break the word under it in two.
+	loose := func(s string, x float64) []Glyph {
+		// Letters set a quarter of a size apart: a gap that joins only on
+		// a line with spaces of its own and none between the two.
+		var out []Glyph
+		for _, r := range s {
+			out = append(out, Glyph{Text: string(r), X: x, Y: 100, UX: 1, Advance: 5, Size: 10})
+			x += 7.5
+		}
+		return out
+	}
+	g := join(loose("ab", 100), run(120, 100, 10, " c d e"), layer(1, run(98.75, 102, 10, "X Y")))
+	if got := texts(Analyze(g)); !equal(got, []string{"ab c d e", "X Y"}) {
+		t.Errorf("a space of another layer: %q", got)
+	}
+
+	// More layers than there is time to compare: the page is laid out as
+	// one, and nothing is lost.
+	var many []Glyph
+	for i := 0; i < 3000; i++ {
+		many = append(many, layer(int32(i+1), run(100+float64(i%40)*12, 100+float64(i/40)*12, 10, "w"))...)
+		many = append(many, layer(int32(i+1), run(102+float64(i%40)*12, 101+float64(i/40)*12, 10, "x"))...)
+	}
+	n := 0
+	for _, b := range Analyze(many) {
+		for _, l := range b.Lines {
+			for _, w := range l.Words {
+				n += len(w.Text)
+			}
+		}
+	}
+	if n != 6000 {
+		t.Errorf("many layers: %d letters of 6000", n)
+	}
+}
+
 func TestDirections(t *testing.T) {
 	// Upright text, a label reading up the page, and a slanted watermark.
 	var g []Glyph
@@ -495,6 +615,12 @@ func FuzzAnalyze(f *testing.F) {
 			}
 		}
 		check(AnalyzeTagged(glyphs))
+		// And as a page with annotations drawn over it.
+		for i := range glyphs {
+			glyphs[i].Group = 0
+			glyphs[i].Layer = int32(i / (5 + int(mode)%7) % 4)
+		}
+		check(Analyze(glyphs))
 	})
 }
 
