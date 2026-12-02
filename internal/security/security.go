@@ -144,9 +144,17 @@ func New(p Params, password string) (*Handler, error) {
 			}
 		}
 		for _, pw := range legacyPasswords(password) {
-			if key, ok := userKey(p, ownerToUser(p, pw, n), n); ok {
-				h.key, h.owner = key, true
-				return h, nil
+			// Writers differ in how they derive the key of /O when it is
+			// shorter than 128 bits: see ownerToUser. Both ways are
+			// tried, and /U decides.
+			for _, short := range []bool{false, true} {
+				if short && n == 16 {
+					break
+				}
+				if key, ok := userKey(p, ownerToUser(p, pw, n, short), n); ok {
+					h.key, h.owner = key, true
+					return h, nil
+				}
 			}
 		}
 		return nil, ErrPassword
@@ -255,11 +263,21 @@ func userKey(p Params, padded []byte, n int) ([]byte, bool) {
 
 // ownerToUser recovers the padded user password from /O, given a padded
 // owner password (Algorithm 7).
-func ownerToUser(p Params, padded []byte, n int) []byte {
+//
+// From revision 3 the key comes from hashing the password 51 times. The
+// standard hashes the whole of each digest (Algorithm 3); some writers,
+// Ghostscript among them, hash only its first n bytes, as Algorithm 2 does
+// for the user password. short selects the second way. The two differ only
+// for keys shorter than 128 bits.
+func ownerToUser(p Params, padded []byte, n int, short bool) []byte {
 	sum := md5.Sum(padded)
 	if p.R >= 3 {
 		for i := 0; i < 50; i++ {
-			sum = md5.Sum(sum[:])
+			if short {
+				sum = md5.Sum(sum[:n])
+			} else {
+				sum = md5.Sum(sum[:])
+			}
 		}
 	}
 	key := sum[:n]

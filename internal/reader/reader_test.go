@@ -60,6 +60,8 @@ func TestOpenEveryLayoutEncryptionAndDamage(t *testing.T) {
 		"plain":            nil,
 		"rc4-40":           {R: 2, User: "user", Owner: "owner"},
 		"rc4-128":          {R: 3, User: "user", Owner: "owner"},
+		"rc4-40-r3":        {R: 3, Bits: 40, User: "user", Owner: "owner"},
+		"rc4-40-r3-short":  {R: 3, Bits: 40, User: "user", Owner: "owner", ShortOwnerHash: true},
 		"aes-128":          {R: 4, User: "user", Owner: "owner"},
 		"aes-256-r5":       {R: 5, User: "user", Owner: "owner"},
 		"aes-256-r6":       {R: 6, User: "user", Owner: "owner"},

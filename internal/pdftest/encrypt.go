@@ -25,6 +25,13 @@ type Encryption struct {
 	User, Owner string
 	// ClearMetadata leaves metadata streams unencrypted (revision 4 up).
 	ClearMetadata bool
+	// Bits is the RC4 key length of revision 3, 40 to 128 in steps of 8.
+	// Zero means 128.
+	Bits int
+	// ShortOwnerHash makes the key of /O from the first n bytes of each
+	// digest, as Ghostscript does, and not from the whole digest, as the
+	// standard says. It matters only for keys shorter than 128 bits.
+	ShortOwnerHash bool
 }
 
 // encryptor is a second, independent implementation of the standard
@@ -110,13 +117,20 @@ func newEncryptor(e Encryption, id []byte) *encryptor {
 		n := 5
 		if e.R >= 3 {
 			n = 16
+			if e.R == 3 && e.Bits != 0 {
+				n = e.Bits / 8
+			}
 		}
 		// Owner entry: the padded user password, encrypted with a key made
 		// from the owner password.
 		sum := md5.Sum(padPassword(e.Owner))
 		if e.R >= 3 {
 			for i := 0; i < 50; i++ {
-				sum = md5.Sum(sum[:])
+				if e.ShortOwnerHash {
+					sum = md5.Sum(sum[:n])
+				} else {
+					sum = md5.Sum(sum[:])
+				}
 			}
 		}
 		ownerKey := sum[:n]
@@ -164,7 +178,7 @@ func newEncryptor(e Encryption, id []byte) *encryptor {
 		case 2:
 			d["V"] = int64(1)
 		case 3:
-			d["V"], d["Length"] = int64(2), int64(128)
+			d["V"], d["Length"] = int64(2), int64(8*n)
 		case 4:
 			d["V"], d["Length"] = int64(4), int64(128)
 			d["CF"] = pdfobj.Dict{"StdCF": pdfobj.Dict{"CFM": pdfobj.Name("AESV2"), "Length": int64(16)}}
