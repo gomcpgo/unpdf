@@ -119,13 +119,13 @@ func (in inherited) with(node pdfobj.Dict) inherited {
 func (d *Document) declaredPages(ctx context.Context) int {
 	root := d.f.Dict(ctx, d.catalog["Pages"])
 	if root == nil {
-		d.f.Warn(WarnPageTree, "the document has no page tree")
+		d.f.Warn(string(WarnPageTree), "the document has no page tree")
 		return 0
 	}
 	if n, ok := d.f.Int(ctx, root["Count"]); ok && n >= 0 && n <= int64(d.maxPages) {
 		return int(n)
 	}
-	d.f.Warn(WarnPageTree, "the page tree has no usable /Count; pages were counted")
+	d.f.Warn(string(WarnPageTree), "the page tree has no usable /Count; pages were counted")
 	n := 0
 	d.walk(ctx, func(*Page) bool { n++; return true })
 	return n
@@ -255,20 +255,20 @@ func (d *Document) walk(ctx context.Context, visit func(*Page) bool) {
 		top.next++
 		if ref, ok := kid.(pdfobj.Ref); ok {
 			if seen[ref.Num] {
-				f.Warn(WarnPageTree, "the page tree refers to object %d more than once", ref.Num)
+				f.Warn(string(WarnPageTree), "the page tree refers to object %d more than once", ref.Num)
 				continue
 			}
 			seen[ref.Num] = true
 		}
 		node := f.Dict(ctx, kid)
 		if node == nil {
-			f.Warn(WarnPageTree, "a page tree node is missing or unreadable")
+			f.Warn(string(WarnPageTree), "a page tree node is missing or unreadable")
 			continue
 		}
 		in := top.in.with(node)
 		if node["Kids"] != nil {
 			if len(stack) >= maxPageTreeDepth {
-				f.Warn(WarnPageTree, "the page tree is nested more than %d levels deep", maxPageTreeDepth)
+				f.Warn(string(WarnPageTree), "the page tree is nested more than %d levels deep", maxPageTreeDepth)
 				continue
 			}
 			stack = append(stack, frame{kids: f.Array(ctx, node["Kids"]), in: in})
@@ -283,7 +283,7 @@ func (d *Document) walk(ctx context.Context, visit func(*Page) bool) {
 			return
 		}
 		if n >= d.maxPages {
-			f.Warn(WarnLimit, "stopped after %d pages", d.maxPages)
+			f.Warn(string(WarnLimit), "stopped after %d pages", d.maxPages)
 			return
 		}
 	}
@@ -295,7 +295,7 @@ func (d *Document) newPage(ctx context.Context, n int, dict pdfobj.Dict, in inhe
 	if !ok {
 		// US Letter is what viewers fall back to.
 		media = Rect{0, 0, 612, 792}
-		d.f.Warn(WarnPageTree, "page %d has no usable /MediaBox; assumed 612 x 792", n)
+		d.f.Warn(string(WarnPageTree), "page %d has no usable /MediaBox; assumed 612 x 792", n)
 	}
 	p.MediaBox = media
 	p.CropBox = media

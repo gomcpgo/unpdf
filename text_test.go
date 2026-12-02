@@ -137,7 +137,7 @@ func TestUnmappedGlyphs(t *testing.T) {
 	}
 	var codes []string
 	for _, w := range doc.Warnings() {
-		codes = append(codes, w.Code+": "+w.Message)
+		codes = append(codes, string(w.Code)+": "+w.Message)
 	}
 	want := []string{
 		"unmapped-glyphs: font Odd: 2 glyphs on 1 pages have no Unicode mapping and appear as U+FFFD",

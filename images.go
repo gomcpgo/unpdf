@@ -20,7 +20,7 @@ import (
 
 // WarnImage: an image was extracted without something that belongs to it.
 // Its data stopped before the last row, or its mask could not be read.
-const WarnImage = "image"
+const WarnImage WarningCode = "image"
 
 // ImageFormat names the format of the bytes that Image.Extract returns.
 type ImageFormat string
@@ -147,11 +147,12 @@ const (
 // ImageOptions adjusts Page.Images. The zero value leaves out the images
 // that are rarely wanted.
 type ImageOptions struct {
-	// Small keeps the images marked Small, which are left out by default.
-	Small bool
-	// Repeated keeps the images marked Repeated, which are left out by
+	// IncludeSmall keeps the images marked Small, which are left out by
 	// default.
-	Repeated bool
+	IncludeSmall bool
+	// IncludeRepeated keeps the images marked Repeated, which are left out
+	// by default.
+	IncludeRepeated bool
 }
 
 const (
@@ -205,7 +206,7 @@ func (p *Page) Images(ctx context.Context, opts ImageOptions) ([]Image, error) {
 	}
 	out := make([]Image, 0, len(all))
 	for _, img := range all {
-		if (img.Small && !opts.Small) || (img.Repeated && !opts.Repeated) {
+		if (img.Small && !opts.IncludeSmall) || (img.Repeated && !opts.IncludeRepeated) {
 			continue
 		}
 		out = append(out, img)
@@ -517,7 +518,7 @@ func (img *Image) Extract(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	if short {
-		d.f.Warn(WarnImage, "page %d: the data of an image of %d x %d pixels stops early; the rest is black", src.page, img.Width, img.Height)
+		d.f.Warn(string(WarnImage), "page %d: the data of an image of %d x %d pixels stops early; the rest is black", src.page, img.Width, img.Height)
 	}
 	return out, nil
 }
@@ -550,7 +551,7 @@ func (src *imageSource) withGlobals(ctx context.Context, data []byte) []byte {
 	}
 	head, err := f.DecodeStream(ctx, globals)
 	if err != nil {
-		f.Warn(WarnImage, "page %d: the global segments of a JBIG2 image could not be read: %v", src.page, err)
+		f.Warn(string(WarnImage), "page %d: the global segments of a JBIG2 image could not be read: %v", src.page, err)
 		return data
 	}
 	return append(head[:len(head):len(head)], data...)
@@ -604,7 +605,7 @@ func (d *Document) alpha(ctx context.Context, page int, st *pdfobj.Stream, stenc
 	f := d.f
 	skip := func(why string) *raster.Alpha {
 		if ctx.Err() == nil {
-			f.Warn(WarnImage, "page %d: the mask of an image was left out: %s", page, why)
+			f.Warn(string(WarnImage), "page %d: the mask of an image was left out: %s", page, why)
 		}
 		return nil
 	}

@@ -23,12 +23,12 @@ const (
 	// WarnUnmappedGlyphs: a font gave no Unicode mapping for some of its
 	// glyphs, which appear in the text as U+FFFD. There is one warning per
 	// font, saying how many glyphs on how many pages.
-	WarnUnmappedGlyphs = "unmapped-glyphs"
+	WarnUnmappedGlyphs WarningCode = "unmapped-glyphs"
 	// WarnGlyphsWithoutText: a font's ToUnicode map leaves some glyphs out,
 	// and they produce no text. That is normal for complex scripts, where
 	// the first glyph of a cluster carries the text of all of them, but it
 	// can also mean the map is incomplete.
-	WarnGlyphsWithoutText = "glyphs-without-text"
+	WarnGlyphsWithoutText WarningCode = "glyphs-without-text"
 )
 
 // glyphCount tallies the glyphs of one font, on one page, that had no text.
@@ -131,12 +131,12 @@ func (p *Page) contentBytes(ctx context.Context) []byte {
 		data, err := f.DecodeStream(ctx, st)
 		if err != nil {
 			if ctx.Err() == nil {
-				f.Warn(WarnStreamData, "page %d: a content stream could not be read: %v", p.Number, err)
+				f.Warn(string(WarnStreamData), "page %d: a content stream could not be read: %v", p.Number, err)
 			}
 			continue
 		}
 		if int64(buf.Len())+int64(len(data)) > p.doc.maxStream {
-			f.Warn(WarnLimit, "page %d: content beyond %d bytes was ignored", p.Number, p.doc.maxStream)
+			f.Warn(string(WarnLimit), "page %d: content beyond %d bytes was ignored", p.Number, p.doc.maxStream)
 			break
 		}
 		buf.Write(data)
@@ -236,7 +236,7 @@ func (p *Page) interpret(ctx context.Context) (*pageContent, error) {
 		return nil, err
 	}
 	if truncated {
-		d.f.Warn(WarnLimit, "page %d: text beyond %d glyphs was ignored", p.Number, d.maxPageGlyphs)
+		d.f.Warn(string(WarnLimit), "page %d: text beyond %d glyphs was ignored", p.Number, d.maxPageGlyphs)
 	}
 	// Record the tallies per page, so that reading a page twice does not
 	// count its glyphs twice.
