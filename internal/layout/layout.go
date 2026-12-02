@@ -1143,7 +1143,7 @@ func (l *line) finish(pageRTL bool) {
 		sort.SliceStable(w.parts, func(i, j int) bool { return w.parts[i].x0 < w.parts[j].x0 })
 		split = append(split, w.byDirection()...)
 	}
-	l.words = split
+	l.words = splitLeaders(split)
 
 	rtl, ltr := 0, 0
 	artifact := true
@@ -1261,6 +1261,135 @@ func (w *word) byDirection() []*word {
 		if d != 0 {
 			last = d
 		}
+	}
+	return out
+}
+
+// leaderDots is the least number of full stops in a row that lead the eye
+// across a line, as from a title to its page number. An ellipsis has three.
+const leaderDots = 4
+
+// dots returns the number of full stops the part's text consists of, and 0
+// when it holds anything else.
+func (p part) dots() int {
+	for i := 0; i < len(p.text); i++ {
+		if p.text[i] != '.' {
+			return 0
+		}
+	}
+	return len(p.text)
+}
+
+// dots returns the number of full stops the word consists of, and 0 when it
+// holds anything else.
+func (w *word) dots() int {
+	n := 0
+	for _, p := range w.parts {
+		d := p.dots()
+		if d == 0 {
+			return 0
+		}
+		n += d
+	}
+	return n
+}
+
+// splitLeaders makes a word of its own of a row of leader dots that is set
+// tight against the word before it or the number after it, "Outlook....."
+// and ".....401": a search for the word or the number would not find them.
+// The words are those of one line, from left to right, their parts in the
+// same order.
+//
+// Four full stops or more in a row are a leader wherever they stand in a
+// word. Fewer at the end of a word are the first dots of a leader whose
+// other dots are spaced out, "Contents.. . . . . 9", when at least four of
+// those follow and the first is no further off than they are from each
+// other. So an ellipsis stays where it is, as does the full stop of an
+// abbreviation with a leader after it, "Inc. ......", and a decimal point
+// with one before it, "...... .5".
+func splitLeaders(words []*word) []*word {
+	// spaced reports whether the dots that end word i run on into a leader
+	// of dots set apart.
+	spaced := func(i int) bool {
+		if i+2 >= len(words) {
+			return false
+		}
+		w, next, third := words[i], words[i+1], words[i+2]
+		n := next.dots()
+		if n == 0 || third.dots() == 0 || next.x0-w.x1 > third.x0-next.x1+0.05*w.size {
+			return false
+		}
+		for k := i + 2; k < len(words) && n < leaderDots; k++ {
+			d := words[k].dots()
+			if d == 0 {
+				break
+			}
+			n += d
+		}
+		return n >= leaderDots
+	}
+	var out []*word
+	for i, w := range words {
+		// The cuts: each is the index of a part that starts a new word.
+		var cuts [8]int
+		n := 0
+		parts := w.parts
+		for from := 0; from < len(parts) && n+2 <= len(cuts); {
+			d := parts[from].dots()
+			if d == 0 {
+				from++
+				continue
+			}
+			to := from + 1
+			for to < len(parts) {
+				more := parts[to].dots()
+				if more == 0 {
+					break
+				}
+				d += more
+				to++
+			}
+			// A word of dots and nothing else gets no cut below.
+			if d >= leaderDots || (to == len(parts) && spaced(i)) {
+				if from > 0 {
+					cuts[n] = from
+					n++
+				}
+				if to < len(parts) {
+					cuts[n] = to
+					n++
+				}
+			}
+			from = to
+		}
+		if n == 0 {
+			if out != nil {
+				out = append(out, w)
+			}
+			continue
+		}
+		if out == nil {
+			out = make([]*word, i, len(words)+2)
+			copy(out, words)
+		}
+		from := 0
+		for k := 0; k <= n; k++ {
+			to := len(parts)
+			if k < n {
+				to = cuts[k]
+			}
+			piece := *w
+			piece.parts = parts[from:to:to]
+			piece.x0, piece.x1 = parts[from].x0, parts[from].x1
+			for _, p := range piece.parts {
+				piece.x0, piece.x1 = math.Min(piece.x0, p.x0), math.Max(piece.x1, p.x1)
+			}
+			out = append(out, &piece)
+			from = to
+		}
+	}
+	if out == nil {
+		return words
 	}
 	return out
 }

@@ -97,6 +97,7 @@ func TestWordsAndLines(t *testing.T) {
 		{"a superscript stays on its line", "BT /F1 12 Tf 72 700 Td (E=mc) Tj 4 Ts /F1 8 Tf (2) Tj ET", "E=mc2"},
 		{"no double spaces", "BT /F1 12 Tf 72 700 Td [(a ) -500 ( b)] TJ ET", "a b"},
 		{"rotated text reads along its baseline", "BT /F1 12 Tf 0 1 -1 0 100 100 Tm [(up) -400 (the)] TJ 0 -14 Td (page) Tj ET", "up the\npage"},
+		{"a leader is a word of its own", "BT /F1 12 Tf 72 700 Td (Outlook..........401) Tj 0 -14 Td (and so on...) Tj ET", "Outlook .......... 401\nand so on..."},
 		{"empty page", "", ""},
 	}
 	for _, tt := range tests {

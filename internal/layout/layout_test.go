@@ -451,6 +451,93 @@ func TestLayers(t *testing.T) {
 	}
 }
 
+// spread sets pieces of text along one line, each after a gap: a gap, a
+// piece, a gap, a piece. Glyphs are 5 wide.
+func spread(pieces ...any) []Glyph {
+	var out []Glyph
+	x := 100.0
+	for _, p := range pieces {
+		switch p := p.(type) {
+		case int:
+			x += float64(p)
+		case string:
+			out = append(out, run(x, 100, 10, p)...)
+			x += 5 * float64(len([]rune(p)))
+		}
+	}
+	return out
+}
+
+func TestLeaders(t *testing.T) {
+	tests := []struct {
+		name   string
+		glyphs []Glyph
+		want   string
+	}{
+		{"a leader set against the word before it", spread("Outlook..........", 5, "401"), "Outlook .......... 401"},
+		{"against the number after it", spread("Summary", 5, "......401"), "Summary ...... 401"},
+		{"against both", spread("Purpose.....1"), "Purpose ..... 1"},
+		{"two leaders in a word", spread("a....b.....c"), "a .... b ..... c"},
+		{"four dots are a leader", spread("End....9"), "End .... 9"},
+		{"three are an ellipsis", spread("End...9", 5, "and", 5, "so", 5, "on..."), "End...9 and so on..."},
+		{"dots inside words", spread("v1.2.3", 5, "e.g.", 5, "U.S.A.", 5, "...and"), "v1.2.3 e.g. U.S.A. ...and"},
+		{"a leader that stands apart", spread("Title", 5, "........", 5, "7"), "Title ........ 7"},
+		{"more leaders in a word than are looked for", spread("a....b....c....d....e....f....g"), "a .... b .... c .... d .... e....f....g"},
+		{"the same, with a leader first", spread("....a....b....c....d....e....f"), ".... a .... b .... c .... d....e....f"},
+
+		{"the first dots of a spaced leader", spread("Contents..", 5, ".", 5, ".", 5, ".", 5, ".", 5, "9"), "Contents .. . . . . 9"},
+		{"one dot, set closer than the rest", spread("Groups.", 3, ".", 5, ".", 5, ".", 5, ".", 5, "37"), "Groups . . . . . 37"},
+		{"spaced dots in twos", spread("Notes.", 5, "..", 5, "..", 5, "8"), "Notes . .. .. 8"},
+		{"dots inside a word before a spaced leader", spread("...v1.2", 5, ".", 5, ".", 5, ".", 5, ".", 5, "9"), "...v1.2 . . . . 9"},
+		{"a word between the full stop and the leader", spread("end.", 5, "x", 5, ".", 5, ".", 5, ".", 5, "."), "end. x . . . ."},
+		{"a full stop and an ellipsis", spread("end.", 5, ".", 5, ".", 5, ".", 5, "Next"), "end. . . . Next"},
+		{"a full stop, then a leader further off", spread("Inc.", 8, ".", 5, ".", 5, ".", 5, ".", 5, "12"), "Inc. . . . . 12"},
+		{"a full stop, then a leader in one piece", spread("Inc.", 5, "......", 5, "12"), "Inc. ...... 12"},
+		{"a full stop, then a leader in two pieces", spread("Inc.", 5, "..", 5, "....", 5, "12"), "Inc . .. .... 12"},
+		{"a decimal point after a leader", spread("Total", 5, "......", 5, ".5"), "Total ...... .5"},
+		{"a decimal point after a spaced leader", spread("Total", 5, ".", 5, ".", 5, ".", 5, ".", 5, ".5"), "Total . . . . .5"},
+		{"a full stop at the end of the line", spread("Total", 5, ".", 5, ".", 5, ".", 5, ".", 5, "end."), "Total . . . . end."},
+		{"a full stop and three dots in two pieces", spread("end.", 5, ".", 5, ".."), "end. . .."},
+		{"a full stop and a leader that ends the line", spread("end.", 5, "...."), "end. ...."},
+	}
+	for _, tt := range tests {
+		for _, tagged := range []bool{false, true} {
+			g := append([]Glyph(nil), tt.glyphs...)
+			analyze := Analyze
+			if tagged {
+				g, analyze = group(1, g), AnalyzeTagged
+			}
+			if got := Text(analyze(g)); got != tt.want {
+				t.Errorf("%s (tagged %v): got %q, want %q", tt.name, tagged, got, tt.want)
+			}
+		}
+	}
+
+	// Each piece has the place of its own glyphs.
+	words := Analyze(spread("Outlook....", 5, "....401"))[0].Lines[0].Words
+	want := []Word{
+		{Text: "Outlook", Box: Box{X0: 100, X1: 135}},
+		{Text: "....", Box: Box{X0: 135, X1: 155}},
+		{Text: "....", Box: Box{X0: 160, X1: 180}},
+		{Text: "401", Box: Box{X0: 180, X1: 195}},
+	}
+	if len(words) != len(want) {
+		t.Fatalf("words: %+v", words)
+	}
+	for i, w := range words {
+		if w.Text != want[i].Text || w.Box.X0 != want[i].Box.X0 || w.Box.X1 != want[i].Box.X1 || w.Size != 10 || w.Font != "Body" {
+			t.Errorf("word %d: %+v", i, w)
+		}
+	}
+
+	// In a line of right-to-left script the leader is cut from the number
+	// it touches, and comes after it as it did when they were one word.
+	const shalom = "שלום"
+	if got := Text(Analyze(visual(100, 100, "12......"+reverse(shalom)))); got != shalom+" 12 ......" {
+		t.Errorf("right to left: %q", got)
+	}
+}
+
 func TestDirections(t *testing.T) {
 	// Upright text, a label reading up the page, and a slanted watermark.
 	var g []Glyph
@@ -554,6 +641,7 @@ func FuzzAnalyze(f *testing.F) {
 	f.Add([]byte("שלום 12 ab,"), uint8(12), int16(300), int16(50), uint8(3))
 	f.Add([]byte("a\x00\xff b-\nc"), uint8(0), int16(-5), int16(0), uint8(7))
 	f.Add([]byte("第三条の項を、\n十法第二。改め"), uint8(8), int16(300), int16(100), uint8(8))
+	f.Add([]byte("Contents.. . . . . 9\nOutlook.....401 שלום....12"), uint8(10), int16(72), int16(100), uint8(0))
 	f.Fuzz(func(t *testing.T, data []byte, size uint8, x0, y0 int16, mode uint8) {
 		var glyphs []Glyph
 		x, y := float64(x0), float64(y0)

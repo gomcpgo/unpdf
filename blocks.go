@@ -20,7 +20,9 @@ type Box struct {
 	X0, Y0, X1, Y1 float64
 }
 
-// Word is a run of characters with no space between them.
+// Word is a run of characters with no space between them. A row of leader
+// dots, four full stops or more as in a table of contents, is a word of its
+// own even where it touches the word before it or the number after it.
 type Word struct {
 	Text string
 	Box  Box
