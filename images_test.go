@@ -37,7 +37,7 @@ func imagePage(t *testing.T, content, extra string, xobjects func(b *pdftest.Bui
 	return doc, p
 }
 
-var everyImage = ImageOptions{Small: true, Repeated: true}
+var everyImage = ImageOptions{IncludeSmall: true, IncludeRepeated: true}
 
 // oneImage returns the pixels of the only image of a page whose content
 // draws /Im, as 8-bit R, G, B, A.
@@ -321,7 +321,7 @@ func TestImageErrorsAndWarnings(t *testing.T) {
 	}
 }
 
-func hasWarning(doc *Document, code, part string) bool {
+func hasWarning(doc *Document, code WarningCode, part string) bool {
 	for _, w := range doc.Warnings() {
 		if w.Code == code && strings.Contains(w.Message, part) {
 			return true
@@ -393,8 +393,8 @@ func TestSmallImages(t *testing.T) {
 	if len(kept) != 4 {
 		t.Errorf("Images leaves %d images by default, want 4", len(kept))
 	}
-	if some, _ := p.Images(ctx, ImageOptions{Small: true}); len(some) != len(all) {
-		t.Errorf("with Small, Images returns %d of %d", len(some), len(all))
+	if some, _ := p.Images(ctx, ImageOptions{IncludeSmall: true}); len(some) != len(all) {
+		t.Errorf("with IncludeSmall, Images returns %d of %d", len(some), len(all))
 	}
 }
 
@@ -472,8 +472,8 @@ func TestRepeatedImages(t *testing.T) {
 	if kept, _ := p.Images(ctx, ImageOptions{}); len(kept) != 1 || kept[0].Width != 4 || kept[0].Box.X1-kept[0].Box.X0 != 300 {
 		t.Errorf("Images by default: %+v, want the figure alone", kept)
 	}
-	if with, _ := p.Images(ctx, ImageOptions{Repeated: true}); len(with) != 3 {
-		t.Errorf("with Repeated, Images returns %d images, want 3", len(with))
+	if with, _ := p.Images(ctx, ImageOptions{IncludeRepeated: true}); len(with) != 3 {
+		t.Errorf("with IncludeRepeated, Images returns %d images, want 3", len(with))
 	}
 }
 

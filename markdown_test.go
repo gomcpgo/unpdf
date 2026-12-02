@@ -75,7 +75,7 @@ func TestMarkdown(t *testing.T) {
 	}
 
 	// With furniture, and without page markers.
-	got, _ = doc.Markdown(ctx, MarkdownOptions{Pages: "3", Furniture: true, OmitPageMarkers: true})
+	got, _ = doc.Markdown(ctx, MarkdownOptions{Pages: "3", IncludeFurniture: true, OmitPageMarkers: true})
 	if want := "Annual Report Page 3\n\n" + paragraphText + "\n"; got != want {
 		t.Errorf("with furniture: %q, want %q", got, want)
 	}

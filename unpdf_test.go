@@ -576,7 +576,7 @@ func FuzzOpen(f *testing.F) {
 			if _, err := p.Annotations(ctx); err != nil {
 				t.Fatalf("Annotations failed without cancellation: %v", err)
 			}
-			images, err := p.Images(ctx, ImageOptions{Small: true, Repeated: true})
+			images, err := p.Images(ctx, ImageOptions{IncludeSmall: true, IncludeRepeated: true})
 			if err != nil {
 				t.Fatalf("Images failed without cancellation: %v", err)
 			}

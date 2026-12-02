@@ -214,30 +214,33 @@ func (d *Document) Close() error {
 // such as a rebuilt cross-reference table or a stream with a wrong length.
 type Warning struct {
 	// Code classifies the warning. See the Warn constants.
-	Code string
+	Code WarningCode
 	// Message is a human-readable description.
 	Message string
 }
+
+// WarningCode classifies a Warning.
+type WarningCode string
 
 // Warning codes.
 const (
 	// WarnXrefRebuilt: the cross-reference table was missing or wrong and
 	// was rebuilt by scanning the file.
-	WarnXrefRebuilt = reader.WarnXrefRebuilt
+	WarnXrefRebuilt WarningCode = reader.WarnXrefRebuilt
 	// WarnXref: part of the cross-reference data was malformed.
-	WarnXref = reader.WarnXref
+	WarnXref WarningCode = reader.WarnXref
 	// WarnObject: an object could not be read and was treated as missing.
-	WarnObject = reader.WarnObject
+	WarnObject WarningCode = reader.WarnObject
 	// WarnStreamLength: a stream's /Length was missing or wrong.
-	WarnStreamLength = reader.WarnStreamLength
+	WarnStreamLength WarningCode = reader.WarnStreamLength
 	// WarnStreamData: a stream's data was damaged and only partly decoded.
-	WarnStreamData = reader.WarnStreamData
+	WarnStreamData WarningCode = reader.WarnStreamData
 	// WarnLimit: something was cut short by a limit.
-	WarnLimit = reader.WarnLimit
+	WarnLimit WarningCode = reader.WarnLimit
 	// WarnPageTree: the page tree is malformed.
-	WarnPageTree = reader.WarnPageTree
+	WarnPageTree WarningCode = reader.WarnPageTree
 	// WarnMetadata: the document metadata could not be read in full.
-	WarnMetadata = "metadata"
+	WarnMetadata WarningCode = "metadata"
 )
 
 // Warnings returns the problems noticed so far. The list grows as more of
@@ -245,7 +248,7 @@ const (
 func (d *Document) Warnings() []Warning {
 	var out []Warning
 	for _, w := range d.f.Warnings() {
-		out = append(out, Warning{Code: w.Code, Message: w.Message})
+		out = append(out, Warning{Code: WarningCode(w.Code), Message: w.Message})
 	}
 	return append(out, d.glyphWarnings()...)
 }

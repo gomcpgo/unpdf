@@ -80,14 +80,14 @@ func (d *Document) readInfo(ctx context.Context) Info {
 		switch {
 		case err != nil:
 			if ctx.Err() == nil {
-				f.Warn(WarnMetadata, "XMP metadata could not be read: %v", err)
+				f.Warn(string(WarnMetadata), "XMP metadata could not be read: %v", err)
 			}
 		case len(data) > maxXMPBytes:
-			f.Warn(WarnMetadata, "XMP metadata is larger than %d bytes and was ignored", maxXMPBytes)
+			f.Warn(string(WarnMetadata), "XMP metadata is larger than %d bytes and was ignored", maxXMPBytes)
 		default:
 			x, err := parseXMP(data)
 			if err != nil {
-				f.Warn(WarnMetadata, "XMP metadata is not well formed: %v", err)
+				f.Warn(string(WarnMetadata), "XMP metadata is not well formed: %v", err)
 			}
 			fill := func(dst *string, src string) {
 				if *dst == "" {

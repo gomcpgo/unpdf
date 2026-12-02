@@ -15,16 +15,19 @@ import (
 	"github.com/gomcpgo/unpdf/internal/table"
 )
 
+// TableMethod says how a table was found.
+type TableMethod string
+
 // How a table was found.
 const (
 	// TableFromStructure: the document's own structure tree marks the
 	// table, its rows and its cells.
-	TableFromStructure = "structure"
+	TableFromStructure TableMethod = "structure"
 	// TableFromRules: ruling lines on the page form a grid.
-	TableFromRules = "rules"
+	TableFromRules TableMethod = "rules"
 	// TableFromAlignment: text lines up in columns over several rows, with
 	// no lines drawn.
-	TableFromAlignment = "alignment"
+	TableFromAlignment TableMethod = "alignment"
 )
 
 // Table is a table on a page.
@@ -48,7 +51,7 @@ type Table struct {
 	Confidence float64
 	// Method says how the table was found: TableFromStructure,
 	// TableFromRules or TableFromAlignment.
-	Method string
+	Method TableMethod
 }
 
 // TableCell is one cell of a table.
@@ -307,6 +310,14 @@ func onlyFurniture(t table.Table, furniture []bool) bool {
 	return true
 }
 
+// Tables returns the tables on the page from top to bottom, and left to
+// right where two start level. A table comes from the structure
+// tree of a tagged page, from ruling lines that form a grid, or from text
+// that lines up in columns over three or more rows; Method says which and
+// Confidence how sure the detection is. Text that only looks like a table,
+// such as a form, a table of contents or the labels of a chart, scores low:
+// check Confidence before using a table. The text of a table is in Blocks
+// and Text all the same.
 func (p *Page) Tables(ctx context.Context) ([]Table, error) {
 	if p.tabled {
 		return p.tables, nil
@@ -420,7 +431,7 @@ func (p *Page) Tables(ctx context.Context) ([]Table, error) {
 			mirror(&t)
 		}
 		made := Table{Box: Box{t.X0, t.Y0, t.X1, t.Y1}, Rows: t.Rows, Cols: t.Cols, HeaderRows: t.HeaderRows,
-			Confidence: math.Round(t.Confidence*100) / 100, Method: t.Method, Cells: make([]TableCell, len(t.Cells))}
+			Confidence: math.Round(t.Confidence*100) / 100, Method: TableMethod(t.Method), Cells: make([]TableCell, len(t.Cells))}
 		for k, c := range t.Cells {
 			text, err := p.cellCompounds(ctx, cleanCell(c.Text))
 			if err != nil {

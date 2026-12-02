@@ -23,9 +23,9 @@ type MarkdownOptions struct {
 	// such as "1-5,8,12-". An open range runs to the last page. Empty
 	// means every page.
 	Pages string
-	// Furniture keeps running heads, running feet and page numbers, which
-	// are left out by default.
-	Furniture bool
+	// IncludeFurniture keeps running heads, running feet and page numbers,
+	// which are left out by default.
+	IncludeFurniture bool
 	// OmitPageMarkers leaves out the comment that precedes each page,
 	// "<!-- page 3 -->". The markers let a reader of the output cite the
 	// page a passage came from.
@@ -57,11 +57,13 @@ func (o MarkdownOptions) tableConfidence() float64 {
 // Markdown converts the document to Markdown: headings, paragraphs with
 // their lines joined, list items, tables and links.
 //
-// Structure is inferred from the layout. A heading is a short block set
+// A tagged page gives its own headings, lists and tables. Elsewhere the
+// structure is inferred from the layout: a heading is a short block set
 // larger or bolder than the body text, or one that matches an entry of the
-// document outline; its level follows its size. A table is shown as a table
-// when Page.Tables finds it with a confidence of at least 0.5, and as lines
-// of text otherwise. Its header rows, or its first row where they are not
+// document outline, and its level follows its size. A table is shown as a
+// table when Page.Tables finds it with a confidence of at least
+// MinTableConfidence, DefaultTableConfidence unless set, and as lines of
+// text otherwise. Its header rows, or its first row where they are not
 // known, become the header row: see Table.Markdown. A table that runs on
 // over a page break is continued under the same header, and lines at the
 // top of the next page that stand in one of its columns are the rest of a
@@ -604,11 +606,11 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 	}
 	// The rest of a cell at the top of a page that does not repeat the
 	// header, which goes into the table as its first row.
-	at, lead, taken := restAtTop(blocks, tables, carry, opts.Furniture)
+	at, lead, taken := restAtTop(blocks, tables, carry, opts.IncludeFurniture)
 	shown := make([]bool, len(tables))
 	for i := range blocks {
 		b := &blocks[i]
-		if b.Furniture && !opts.Furniture {
+		if b.Furniture && !opts.IncludeFurniture {
 			continue
 		}
 		if len(tables) == 0 {

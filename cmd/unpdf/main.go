@@ -221,7 +221,7 @@ func markdown(ctx context.Context, args []string) error {
 	}
 	defer doc.Close()
 	out := bufio.NewWriter(os.Stdout)
-	opts := unpdf.MarkdownOptions{Pages: *pages, Furniture: *furniture, OmitPageMarkers: *noMarkers, MinTableConfidence: *confidence}
+	opts := unpdf.MarkdownOptions{Pages: *pages, IncludeFurniture: *furniture, OmitPageMarkers: *noMarkers, MinTableConfidence: *confidence}
 	if *confidence <= 0 {
 		// In the options zero stands for the default.
 		opts.MinTableConfidence = -1
@@ -349,7 +349,7 @@ func images(ctx context.Context, args []string) error {
 		if *last > 0 && page.Number > *last {
 			break
 		}
-		found, err := page.Images(ctx, unpdf.ImageOptions{Small: *all, Repeated: *all})
+		found, err := page.Images(ctx, unpdf.ImageOptions{IncludeSmall: *all, IncludeRepeated: *all})
 		if err != nil {
 			return err
 		}
