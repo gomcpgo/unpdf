@@ -1,0 +1,27 @@
+INVOICE
+Northwind Supply Co.
+48 Harbour Road
+Portland, OR 97201
+VAT ID: US-88-1234567
+Invoice no. INV-2026-0417
+Date 14 April 2026
+Due 14 May 2026
+PO 7781-B
+Bill to
+Acme Tooling Ltd
+Attn: R. Okafor
+12 Mill Lane
+Leeds LS1 4AP, UK
+Qty Item code Description Unit price Amount
+12 BRG-6204 Deep groove ball bearing, 20 × 47 × 14 mm, sealed 4.85 58.20
+3 MTR-075 Three-phase induction motor, 0.75 kW
+Includes mounting kit and terminal box 212.00 636.00
+40 FST-M8X30 Hex bolt M8 × 30, zinc plated, box of 100 9.10 364.00
+1 SVC-INST On-site installation and commissioning (8 hours) 960.00 960.00
+2 LUB-5L Synthetic gear oil ISO VG 220, 5 litre 61.50 123.00
+Subtotal 2,141.20
+Shipping 85.00
+Tax (8.5%) 189.23
+Total due (USD) 2,415.43
+Payment by bank transfer to IBAN GB29 NWBK 6016 1331 9268 19, reference INV-2026-0417.
+Northwind Supply Co. · Registered in Oregon · accounts@northwind.example · Page 1 of 1

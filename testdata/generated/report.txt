@@ -1,0 +1,29 @@
+Quarterly Operations Report
+Prepared by the operations group. This document exists to test PDF text extraction: it has headings at three levels, a bulleted and a numbered list, a ruled table, a table without rules, a link, and a two-column section.
+1. Summary
+Revenue grew in every region during the quarter. The office in Lisbon opened in July, and the efficiency programme reduced fulfilment time from 4.2 days to 3.1 days. Ligature words such as office, efficient, flow and affinity appear here on purpose.
+Three new distribution centres opened.
+Customer churn fell to 2.4%.
+Headcount rose from 412 to 455.
+2. Regional results
+2.1 Revenue by region
+Region Q2 revenue Q3 revenue Change
+North America 1,204,500 1,318,900 9.5%
+Europe 982,300 1,045,750 6.5%
+Asia Pacific 611,020 702,440 15.0%
+Latin America 188,760 190,310 0.8%
+Total 2,986,580 3,257,400 9.1%
+2.2 Staffing
+Team Start End
+Engineering 120 134
+Support 88 97
+Sales and marketing 204 224
+3. Next steps
+1. Finish the warehouse migration by 15 December.
+2. Publish the pricing review; see the pricing review page.
+3. Hire two regional managers.
+4. Background
+This section is set in two columns so that an extractor has to read the left column from top to bottom before it starts on the right column. A line-by-line reader that ignores columns will interleave the two and produce sentences that make no sense.
+The first column talks about apples, apricots and avocados. Apples keep well in cold storage for several months. Apricots bruise easily and must be shipped quickly. Avocados ripen after picking, which makes their logistics unusually forgiving for a soft fruit.
+The second column talks about zinc, zirconium and zeolites. Zinc is used mainly for galvanising steel. Zirconium resists corrosion and is used in chemical plants. Zeolites are porous minerals used as catalysts and in water softening.
+Hyphenation is switched on for this section, so long words such as internationalisation, characteristically and misunderstanding may break across lines, giving the dehyphenation logic something to do.

@@ -1,0 +1,37 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\setsansfont{Helvetica Neue}
+\usepackage[colorlinks=false,hidelinks]{hyperref}
+\title{A XeLaTeX Test Document}
+\author{unpdf corpus}
+\date{November 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\section{Latin with accents}
+Fiancée, naïve, façade, Ångström, Dvořák, Łódź, smörgåsbord and coöperate.
+The office staff found the efficient workflow difficult to shuffle: fi, fl, ff, ffi and ffl ligatures all occur in this sentence.
+\section{Greek and Cyrillic}
+Ελληνικά: Όλοι οι άνθρωποι γεννιούνται ελεύθεροι και ίσοι στην αξιοπρέπεια και τα δικαιώματα.
+
+Русский: Все люди рождаются свободными и равными в своем достоинстве и правах.
+\section{Lists and a table}
+\begin{itemize}
+\item First item, with an en dash – and an em dash — in it.
+\item Second item, with “curly quotes” and an ellipsis…
+\end{itemize}
+\begin{tabular}{|l|r|r|}
+\hline
+Item & Quantity & Price (€) \\ \hline
+Widget & 12 & 3.50 \\ \hline
+Gadget & 7 & 12.00 \\ \hline
+Total & 19 & 126.00 \\ \hline
+\end{tabular}
+\newpage
+\section{A second page}
+{\sffamily This paragraph is set in a sans-serif face so that the page carries two fonts.}
+Body text continues in the serif face. Symbols: © ® ™ § ¶ † ‡ • ½ ¼ × ÷ ± ≤ ≥ ≠ ∞.
+\subsection{A subsection}
+The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs.
+\end{document}
