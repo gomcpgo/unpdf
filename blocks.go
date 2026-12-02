@@ -226,7 +226,7 @@ func (p *Page) layout(ctx context.Context, furniture bool) ([]layout.Block, erro
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if glyphs, ok := p.visible(pc.glyphs, tags); ok {
+		if glyphs, ok := p.visible(pc.glyphs, pc.layers, tags); ok {
 			// The document says which text belongs together and in what
 			// order: only words and lines are left to work out.
 			blocks := layout.AnalyzeTagged(glyphs)

@@ -106,6 +106,9 @@ type pageContent struct {
 	// shown counts the glyphs with text that a reader can see, and hidden
 	// those drawn invisibly, as the text layer of a scan is.
 	shown, hidden int
+	// layers holds, for each annotation that shows text, where its glyphs
+	// start in glyphs. They run to the next one's, or to the end.
+	layers []int
 }
 
 // contentBytes returns the page's content streams, decoded and joined. A
@@ -296,6 +299,9 @@ func (p *Page) annotations(ctx context.Context, in *content.Interp, pageRes pdfo
 				})
 			}
 		}
+		if len(pc.glyphs) > before {
+			pc.layers = append(pc.layers, before)
+		}
 	}
 	return nil
 }
@@ -403,7 +409,11 @@ func (p *Page) Text(ctx context.Context) (string, error) {
 // document's structure tree puts it in. The second result reports whether
 // the tags cover the page's text well enough to lay it out by them; when
 // they do not, no glyph is given a block.
-func (p *Page) visible(glyphs []content.Glyph, tags *pageTags) ([]layout.Glyph, bool) {
+//
+// layers says where in glyphs the text of each annotation starts. Each is
+// a layer of its own over the page: text that an annotation lays on top of
+// other text is not to be read as part of it.
+func (p *Page) visible(glyphs []content.Glyph, layers []int, tags *pageTags) ([]layout.Glyph, bool) {
 	shown, hidden := 0, 0
 	for i := range glyphs {
 		if g := &glyphs[i]; g.Text != "" && g.Text != " " || !g.Mapped {
@@ -418,9 +428,13 @@ func (p *Page) visible(glyphs []content.Glyph, tags *pageTags) ([]layout.Glyph, 
 
 	box := p.CropBox
 	tagged, loose := 0, 0
+	layer := 0
 	out := make([]layout.Glyph, 0, len(glyphs))
 	for i := range glyphs {
 		g := &glyphs[i]
+		for layer < len(layers) && i >= layers[layer] {
+			layer++
+		}
 		if g.Clipped || (g.Invisible && !keepHidden) {
 			continue
 		}
@@ -432,6 +446,7 @@ func (p *Page) visible(glyphs []content.Glyph, tags *pageTags) ([]layout.Glyph, 
 		out = append(out, layout.Glyph{})
 		lg := &out[len(out)-1]
 		p.display(g, lg)
+		lg.Layer = int32(layer)
 		if tags == nil || g.Artifact {
 			continue
 		}

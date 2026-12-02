@@ -176,6 +176,22 @@ func TestFormFieldsAndAnnotations(t *testing.T) {
 	}
 }
 
+func TestAnnotationOverText(t *testing.T) {
+	const font = "/Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>"
+	// A stamp that shows part of the page again, enlarged, through a
+	// window: what the window hides is not text of the page, and what it
+	// shows is read after the line it lies over, not as part of it.
+	_, got := textOf(t, "BT /F1 12 Tf 72 700 Td (Plain words on a page) Tj ET", "", func(b *pdftest.Builder) string {
+		ap := b.AddStream("<< /Type /XObject /Subtype /Form /BBox [0 0 90 40] "+font+" >>",
+			[]byte("q 4 2 84 36 re W n BT /F1 24 Tf -24 12 Td (on a page) Tj ET Q"))
+		stamp := b.Add(fmt.Sprintf("<< /Type /Annot /Subtype /Stamp /Rect [100 690 190 730] /AP << /N %d 0 R >> >>", ap))
+		return fmt.Sprintf("/Annots [%d 0 R]", stamp)
+	})
+	if got != "Plain words on a page\n\na page" {
+		t.Errorf("a stamp over text: %q", got)
+	}
+}
+
 func TestTextLimitsAndCancellation(t *testing.T) {
 	b := pdftest.New()
 	f1 := b.Add(helvetica)
