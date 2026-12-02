@@ -11,8 +11,10 @@ A pure-Go library for getting the content out of PDF files, built for feeding do
 ## Install
 
 ```sh
-go get github.com/gomcpgo/unpdf
+go get github.com/gomcpgo/unpdf@latest
 ```
+
+Versions are tagged; [CHANGELOG.md](CHANGELOG.md) lists what each one changed. Until 1.0 the exported API may still change in a minor version, and the changelog says how.
 
 ## Use
 
