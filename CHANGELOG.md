@@ -7,6 +7,17 @@ still change in a minor version; each such change is listed here.
 
 ## [Unreleased]
 
+### Added
+
+- `Image.Alt`: the description that a tagged document gives of the figure an
+  image is part of, its alternative text (#9).
+- Markdown writes the description of a figure where the figure stands in
+  reading order, as a picture with alternative text and no file:
+  `![A chart of sales by region]()`. A figure drawn with lines, which has
+  no image, is described too. A description that only repeats the figure's
+  own text is left out, and so is that of a figure made of images too small
+  to be pictures (#9).
+
 ### Changed
 
 - Tables read from structure tags report the columns a cell covers where the

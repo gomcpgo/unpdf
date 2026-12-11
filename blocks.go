@@ -88,6 +88,9 @@ type Block struct {
 	tagged, fixed bool
 	// cell reports that the tree makes the block a cell of a table.
 	cell bool
+	// path is the place in the tree of the element that the block is the
+	// content of.
+	path []int32
 }
 
 // Text returns the text of the block, one line of the page per line of
@@ -142,7 +145,7 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 		out[i] = Block{Box: Box(b.Box), Angle: b.Angle, Furniture: b.Furniture, Lines: make([]Line, len(b.Lines))}
 		if p.tags != nil && b.Group > 0 && b.Group <= len(p.tags.groups) {
 			g := &p.tags.groups[b.Group-1]
-			out[i].tagged = true
+			out[i].tagged, out[i].path = true, g.path
 			kind := g.kind
 			if kind == Heading && !headingSized(b) {
 				// Tagged as a heading, but a paragraph by its length: some

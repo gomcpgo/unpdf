@@ -847,3 +847,145 @@ func TestTaggedFormLimits(t *testing.T) {
 		t.Errorf("%d owners looked up, want %d", n, maxPageMCIDs)
 	}
 }
+
+// A figure that the structure tree describes in words: the description is
+// the Alt of its images, and a line of the Markdown where the tree has the
+// figure.
+func TestFigureDescriptions(t *testing.T) {
+	b := pdftest.New()
+	font := b.Add(helvetica)
+	names := strings.Fields("root doc p1 chart p2 tip drawing bullet org span link dash photo inform p3 parents")
+	e := map[string]int{}
+	for _, name := range names {
+		e[name] = b.Reserve()
+	}
+	ref := func(names ...string) string {
+		var out []string
+		for _, n := range names {
+			out = append(out, fmt.Sprintf("%d 0 R", e[n]))
+		}
+		return strings.Join(out, " ")
+	}
+	elem := func(name, role, parent, more string) {
+		b.Set(e[name], fmt.Sprintf("<< /Type /StructElem /S /%s /P %s %s >>", role, ref(parent), more))
+	}
+	b.Set(e["root"], fmt.Sprintf("<< /Type /StructTreeRoot /K %s /ParentTree %s >>", ref("doc"), ref("parents")))
+	elem("doc", "Document", "root", "/K ["+ref("p1", "chart", "p2", "tip", "drawing", "org", "link", "dash", "photo", "p3", "inform", "bullet")+"]")
+	elem("p1", "P", "doc", "")
+	elem("chart", "Figure", "doc", "/Alt (A chart of sales\\nby   region)")
+	elem("p2", "P", "doc", "")
+	elem("tip", "Figure", "doc", "/Alt (Tip)")                          // says what its own text says
+	elem("drawing", "Figure", "doc", "/Alt (A drawing [of] the plant)") // no image and no text
+	elem("bullet", "Figure", "doc", "/Alt (bullet)")                    // one image, too small to be a picture
+	elem("org", "Figure", "doc", "/ActualText (Organisation chart) /K "+ref("span"))
+	elem("span", "Span", "org", "")
+	elem("link", "Link", "doc", "/Alt (https://example.com/)")    // describes a link, not a picture
+	elem("dash", "Figure", "doc", "/Alt (-)")                     // says nothing
+	elem("photo", "Figure", "doc", "/Alt <FEFF00430061006600E9>") // an image that is its content as a whole
+	elem("inform", "Figure", "doc", "/Alt (Drawn inside a form)")
+	elem("p3", "P", "doc", "")
+	b.Set(e["parents"], fmt.Sprintf("<< /Nums [0 [%s] 1 %s 2 [%s]] >>",
+		ref("p1", "chart", "p2", "tip", "drawing", "bullet", "span", "link", "dash", "p3"), ref("photo"), ref("inform")))
+
+	image := "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8"
+	im1 := b.AddStream("<< "+image+" >>", []byte{0, 85, 170, 255})
+	im2 := b.AddStream("<< "+image+" /StructParent 1 >>", []byte{0, 85, 170, 255})
+	draw := func(name string, w, h, x, y int) string {
+		return fmt.Sprintf("q %d 0 0 %d %d %d cm /%s Do Q ", w, h, x, y, name)
+	}
+	mc := func(tag string, id int, content string) string {
+		return fmt.Sprintf("/%s << /MCID %d >> BDC %s EMC ", tag, id, content)
+	}
+	text := func(y int, s string) string { return fmt.Sprintf("BT /F1 10 Tf 72 %d Td (%s) Tj ET", y, s) }
+	form := b.AddStream(fmt.Sprintf("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /StructParents 2 /Resources << /XObject << /Im1 %d 0 R >> >> >>", im1),
+		[]byte(mc("Figure", 0, draw("Im1", 90, 90, 450, 400))))
+	res := fmt.Sprintf("<< /Font << /F1 %d 0 R >> /XObject << /Im1 %d 0 R /Im2 %d 0 R /Fm %d 0 R >> >>", font, im1, im2, form)
+	content := mc("P", 0, text(700, "Sales rose in every region last year.")) +
+		mc("Figure", 1, draw("Im1", 200, 100, 72, 400)) + // drawn under the next paragraph, read before it
+		mc("P", 2, text(680, "The chart shows them side by side.")) +
+		mc("Figure", 3, text(640, "TIP")) +
+		mc("Figure", 4, "300 600 50 50 re f") +
+		mc("Figure", 5, draw("Im1", 10, 10, 400, 700)) +
+		mc("Span", 6, draw("Im1", 100, 50, 300, 300)) +
+		mc("Link", 7, draw("Im1", 60, 60, 100, 200)) +
+		mc("Figure", 8, draw("Im1", 60, 60, 200, 200)) +
+		"/Artifact BMC " + draw("Im1", 60, 60, 300, 200) + "EMC " +
+		draw("Im2", 80, 80, 400, 200) + "/Fm Do " +
+		mc("P", 9, text(100, "A closing paragraph of some length."))
+	b.CatalogExtra = fmt.Sprintf("/StructTreeRoot %s /MarkInfo << /Marked true >>", ref("root"))
+	b.Pages(pdftest.PageSpec{Content: content, Resources: res, Extra: "/StructParents 0"})
+	doc := openBytes(t, b.Bytes(), Options{})
+
+	p, _ := doc.Page(ctx, 1)
+	images, err := p.Images(ctx, ImageOptions{IncludeSmall: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var alts []string
+	for _, img := range images {
+		alts = append(alts, img.Alt)
+	}
+	if want := []string{"A chart of sales by region", "bullet", "Organisation chart", "", "", "", "Café", "Drawn inside a form"}; !reflect.DeepEqual(alts, want) {
+		t.Errorf("Alt of the images:\n got %q\nwant %q", alts, want)
+	}
+
+	md, err := doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		"Sales rose in every region last year.",
+		"![A chart of sales by region]()",
+		"The chart shows them side by side.",
+		"TIP",
+		`![A drawing \[of\] the plant]()`,
+		"![Organisation chart]()",
+		"![Café]()",
+		"A closing paragraph of some length.",
+		"![Drawn inside a form]()",
+	}, "\n\n")
+	if strings.TrimSpace(md) != want {
+		t.Errorf("Markdown:\n%s\nwant:\n%s", md, want)
+	}
+}
+
+func TestAltText(t *testing.T) {
+	for in, want := range map[string]string{
+		"A map of the\r\n  region":         "A map of the region",
+		" \tLogo\x00 of the\x07 office \n": "Logo of the office",
+		"caf��":                            "caf",
+		"-":                                "",
+		" \n ":                             "",
+		"2":                                "2",
+		strings.Repeat("ab ", maxAltText):  strings.TrimSpace(strings.Repeat("ab ", maxAltText/2)),
+	} {
+		if got := altText(in); got != want {
+			t.Errorf("altText(%.30q) = %.60q (%d bytes), want %.60q (%d bytes)", in, got, len(got), want, len(want))
+		}
+	}
+}
+
+// The figures of one page whose descriptions are kept are capped.
+func TestFigureDescriptionsAreCapped(t *testing.T) {
+	b := pdftest.New()
+	root, doc, parents := b.Reserve(), b.Reserve(), b.Reserve()
+	var kids, content []string
+	for id := 0; id <= maxPageFigures; id++ {
+		kids = append(kids, fmt.Sprintf("%d 0 R", b.Add(fmt.Sprintf("<< /Type /StructElem /S /Figure /P %d 0 R /K %d /Alt (Figure %d) >>", doc, id, id))))
+		content = append(content, fmt.Sprintf("/Figure << /MCID %d >> BDC %d 700 2 2 re f EMC", id, 3*id))
+	}
+	kids = append(kids, fmt.Sprintf("%d 0 R", b.Add(fmt.Sprintf("<< /Type /StructElem /S /P /P %d 0 R /K %d >>", doc, len(kids)))))
+	content = append(content, fmt.Sprintf("/P << /MCID %d >> BDC BT /F1 10 Tf 72 600 Td (Text) Tj ET EMC", len(kids)-1))
+	b.Set(root, fmt.Sprintf("<< /Type /StructTreeRoot /K %d 0 R /ParentTree %d 0 R >>", doc, parents))
+	b.Set(doc, fmt.Sprintf("<< /Type /StructElem /S /Document /P %d 0 R /K [%s] >>", root, strings.Join(kids, " ")))
+	b.Set(parents, fmt.Sprintf("<< /Nums [0 [%s]] >>", strings.Join(kids, " ")))
+	b.CatalogExtra = fmt.Sprintf("/StructTreeRoot %d 0 R /MarkInfo << /Marked true >>", root)
+	b.Pages(pdftest.PageSpec{Content: strings.Join(content, " "), Resources: fmt.Sprintf("<< /Font << /F1 %d 0 R >> >>", b.Add(helvetica)), Extra: "/StructParents 0"})
+	md, err := openBytes(t, b.Bytes(), Options{}).Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(md, "![Figure "); n != maxPageFigures || !strings.HasSuffix(strings.TrimSpace(md), "Text") {
+		t.Errorf("%d figures described, want %d, then the text:\n%.200s", n, maxPageFigures, md)
+	}
+}

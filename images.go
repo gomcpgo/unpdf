@@ -113,6 +113,12 @@ type Image struct {
 	Repeated bool
 	// CCITT is set for an image in FormatCCITT.
 	CCITT *CCITTParams
+	// Alt is the description of the picture that a tagged document gives
+	// for readers who cannot see it: the alternative text of the figure
+	// that the image is part of. It is on one line, and empty when the
+	// document gives none. The images that make up one figure between them
+	// all have its description.
+	Alt string
 
 	src *imageSource
 	key imageKey
@@ -226,6 +232,7 @@ func (p *Page) allImages(ctx context.Context) ([]Image, error) {
 	}
 	f := p.doc.f
 	width, height := p.Size()
+	alt := p.imageAlts(ctx, pc)
 	var out []Image
 	for i := range pc.images {
 		ci := &pc.images[i]
@@ -273,6 +280,9 @@ func (p *Page) allImages(ctx context.Context) ([]Image, error) {
 			img.Masked = dict["SMask"] != nil || dict["Mask"] != nil
 		}
 		img.key = p.imageKey(ctx, &img)
+		if alt != nil {
+			img.Alt = alt(ci)
+		}
 		out = append(out, img)
 		if err := ctx.Err(); err != nil {
 			return nil, err

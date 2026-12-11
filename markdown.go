@@ -70,6 +70,13 @@ func (o MarkdownOptions) tableConfidence() float64 {
 // cell, a row of the table. With page markers off the parts are one table:
 // the rest of a cell is joined to the cell it goes on from, and notes such
 // as "Continued on next page" between the parts are left out.
+//
+// A figure that a tagged document describes in words, for readers who
+// cannot see it, is written as Markdown writes a picture with alternative
+// text and nothing to point to: ![A chart of sales by region](). It stands
+// where the document's structure has the figure. The description is left
+// out when the figure's own text says the same, as the word on an icon
+// does, and when the figure is only images too small to be pictures.
 func (d *Document) Markdown(ctx context.Context, opts MarkdownOptions) (string, error) {
 	var b strings.Builder
 	if err := d.WriteMarkdown(ctx, &b, opts); err != nil {
@@ -608,10 +615,22 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 	// header, which goes into the table as its first row.
 	at, lead, taken := restAtTop(blocks, tables, carry, opts.IncludeFurniture)
 	shown := make([]bool, len(tables))
+	// The figures that the document describes in words, each written where
+	// the tree has it: before the first block that comes after it there.
+	var figures []tagFigure
+	if p.tags != nil {
+		figures = p.tags.figures
+	}
 	for i := range blocks {
 		b := &blocks[i]
 		if b.Furniture && !opts.IncludeFurniture {
 			continue
+		}
+		for len(figures) > 0 && b.path != nil && slices.Compare(figures[0].path, b.path) <= 0 {
+			if !figures[0].silent(blocks[i:]) {
+				put(figureLine(figures[0].alt), false)
+			}
+			figures = figures[1:]
 		}
 		if len(tables) == 0 {
 			write(renderBlock(b, web), b.Kind == ListItem)
@@ -679,6 +698,11 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 		}
 		flush()
 	}
+	for _, fig := range figures {
+		if !fig.silent(nil) {
+			put(figureLine(fig.alt), false)
+		}
+	}
 	for _, n := range pending {
 		emit(n, false)
 	}
@@ -690,6 +714,31 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 		}
 	}
 	return out.String(), joins, tail, nil
+}
+
+// silent reports whether a figure's description is better left unsaid. It
+// is when the figure's own text, at the start of blocks, says the same,
+// as the word on an icon does; and when the figure has no text and is made
+// of images that are all too small to be pictures.
+func (f *tagFigure) silent(blocks []Block) bool {
+	var text strings.Builder
+	for i := range blocks {
+		b := &blocks[i]
+		if len(b.path) < len(f.path) || !slices.Equal(b.path[:len(f.path)], f.path) {
+			break
+		}
+		text.WriteString(b.Text())
+	}
+	if text.Len() == 0 {
+		return f.images && !f.picture
+	}
+	return strings.Contains(plainKey(text.String()), plainKey(f.alt))
+}
+
+// figureLine writes the description of a figure as Markdown writes a
+// picture with alternative text. There is no file to point to.
+func figureLine(alt string) string {
+	return "![" + strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`).Replace(alt) + "]()"
 }
 
 // renderBlock writes one block as Markdown.

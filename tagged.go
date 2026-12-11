@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/gomcpgo/unpdf/internal/content"
 	"github.com/gomcpgo/unpdf/internal/layout"
@@ -39,6 +40,10 @@ const (
 	// maxFormScopes caps the form XObjects of a page whose marked content
 	// is looked up apart from the page's.
 	maxFormScopes = 256
+	// maxAltText caps the description of a figure, in characters, and
+	// maxPageFigures the figures of one page whose descriptions are kept.
+	maxAltText     = 2000
+	maxPageFigures = 200
 	// treeBudget caps the nodes visited in one search of a name tree or a
 	// number tree, so that a tree made to branch without end costs little.
 	treeBudget = 20_000
@@ -186,6 +191,19 @@ type pageTags struct {
 	// XObjects that number theirs apart: see pageContent.
 	forms  []int32
 	groups []tagGroup
+	// figures are the figures with a description that have content on the
+	// page, in the order of the tree.
+	figures []tagFigure
+}
+
+// tagFigure is a figure that the structure tree describes in words.
+type tagFigure struct {
+	path []int32 // the element's place in the tree
+	alt  string
+	// images reports that images are part of the figure, and picture that
+	// one of them is large enough to be a picture and not an icon or a
+	// bullet, as Image.Small has it.
+	images, picture bool
 }
 
 // block returns the number of the block that marked content is part of, or
@@ -239,6 +257,9 @@ type structNode struct {
 	root   pdfobj.Ref  // the tree's root, for a child of it
 	path   []int32
 	depth  int
+	// alt is the element's description, once described says it was read.
+	alt       string
+	described bool
 }
 
 // tagReader reads the branches of the structure tree that reach one page.
@@ -311,6 +332,63 @@ func (r *tagReader) position(parent pdfobj.Ref, child int) int32 {
 		st.kidCount += len(index)
 	}
 	return index[child]
+}
+
+// figure returns the figure that the content owned by an element is part
+// of, when the tree describes that figure in words: its /Alt entry, which
+// says what a picture shows to a reader who cannot see it, or failing that
+// the text that /ActualText gives in the picture's place.
+func (r *tagReader) figure(leaf pdfobj.Ref) *structNode {
+	e := r.node(leaf, 0)
+	for e != nil && e.role != "Figure" {
+		e = e.parent
+	}
+	if e == nil {
+		return nil
+	}
+	if !e.described {
+		f := r.d.f
+		s, ok := f.String(r.ctx, e.dict["Alt"])
+		if !ok {
+			s, _ = f.String(r.ctx, e.dict["ActualText"])
+		}
+		e.alt, e.described = altText(pdfobj.DecodeText(s)), true
+	}
+	if e.alt == "" {
+		return nil
+	}
+	return e
+}
+
+// altText tidies a description from the document: one line, with nothing
+// that is not text, and no longer than maxAltText. A description with no
+// letter or digit in it, such as the "-" that some programs write, says
+// nothing and is dropped.
+func altText(s string) string {
+	var b strings.Builder
+	n, space, said := 0, false, false
+	for _, c := range s {
+		switch {
+		case c == unicode.ReplacementChar:
+			continue
+		case unicode.IsSpace(c) || unicode.IsControl(c):
+			space = b.Len() > 0
+			continue
+		}
+		if n++; n > maxAltText {
+			break
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(c)
+		said = said || unicode.IsLetter(c) || unicode.IsDigit(c)
+	}
+	if !said {
+		return ""
+	}
+	return b.String()
 }
 
 // group works out the block that the content owned by an element is part
@@ -415,6 +493,66 @@ func (r *tagReader) group(leaf pdfobj.Ref) (tagGroup, bool) {
 	return out, true
 }
 
+// owners returns the elements that own the page's marked content, by its
+// identifiers.
+func (p *Page) owners(ctx context.Context, st *structTree) pdfobj.Array {
+	d := p.doc
+	key, ok := d.f.Int(ctx, p.dict["StructParents"])
+	if !ok {
+		return nil
+	}
+	budget := treeBudget
+	owners := d.f.Array(ctx, d.numberTree(ctx, st.parents, key, 0, &budget))
+	if len(owners) > maxPageMCIDs {
+		owners = owners[:maxPageMCIDs]
+	}
+	return owners
+}
+
+// imageOwner returns the element that owns an image: the owner of the
+// marked content it is drawn in or, for an image that is the content of an
+// element as a whole, the element it names by its key in the parent tree.
+// owners are the owners of the page's own marked content, and budget what
+// is left for looking keys up.
+func (p *Page) imageOwner(ctx context.Context, st *structTree, pc *pageContent, owners pdfobj.Array, img *content.Image, budget *int) pdfobj.Object {
+	switch k := img.MCID - content.FormMCID; {
+	case k >= 0 && k < len(pc.formOwners):
+		return pc.formOwners[k]
+	case img.MCID >= 0 && img.MCID < len(owners):
+		return owners[img.MCID]
+	}
+	if img.Stream == nil {
+		return nil
+	}
+	d := p.doc
+	key, ok := d.f.Int(ctx, img.Stream.Dict["StructParent"])
+	if !ok {
+		return nil
+	}
+	return d.numberTree(ctx, st.parents, key, 0, budget)
+}
+
+// imageAlts returns a function that gives the description of an image of
+// the page: that of the figure it is part of in the structure tree. It is
+// nil when there is nothing to describe.
+func (p *Page) imageAlts(ctx context.Context, pc *pageContent) func(*content.Image) string {
+	st := p.doc.structure(ctx)
+	if st == nil || len(pc.images) == 0 {
+		return nil
+	}
+	r := &tagReader{ctx: ctx, d: p.doc, st: st, nodes: map[int]*structNode{}}
+	owners := p.owners(ctx, st)
+	budget := treeBudget
+	return func(img *content.Image) string {
+		if ref, ok := p.imageOwner(ctx, st, pc, owners, img, &budget).(pdfobj.Ref); ok {
+			if e := r.figure(ref); e != nil {
+				return e.alt
+			}
+		}
+		return ""
+	}
+}
+
 // readTags returns the structure tree's account of the page, or nil when
 // the document has no structure tree or neither the page nor a form XObject
 // drawn on it has an entry in it.
@@ -424,14 +562,7 @@ func (p *Page) readTags(ctx context.Context, pc *pageContent) *pageTags {
 	if st == nil {
 		return nil
 	}
-	var owners pdfobj.Array
-	if key, ok := d.f.Int(ctx, p.dict["StructParents"]); ok {
-		budget := treeBudget
-		owners = d.f.Array(ctx, d.numberTree(ctx, st.parents, key, 0, &budget))
-		if len(owners) > maxPageMCIDs {
-			owners = owners[:maxPageMCIDs]
-		}
-	}
+	owners := p.owners(ctx, st)
 	if len(owners)+len(pc.formOwners) == 0 {
 		return nil
 	}
@@ -439,6 +570,24 @@ func (p *Page) readTags(ctx context.Context, pc *pageContent) *pageTags {
 	tags := &pageTags{group: make([]int32, len(owners)), forms: make([]int32, len(pc.formOwners))}
 	byElem := map[int]int32{} // a block's element to its number
 	byLeaf := map[int]int32{} // an owning element to its block's number
+	// Where each figure is in tags.figures.
+	figures := map[*structNode]int{}
+	figure := func(ref pdfobj.Ref) int {
+		e := r.figure(ref)
+		if e == nil {
+			return -1
+		}
+		i, ok := figures[e]
+		if !ok {
+			if len(figures) >= maxPageFigures {
+				return -1
+			}
+			i = len(tags.figures)
+			figures[e] = i
+			tags.figures = append(tags.figures, tagFigure{path: e.path, alt: e.alt})
+		}
+		return i
+	}
 	block := func(o pdfobj.Object) int32 {
 		ref, ok := o.(pdfobj.Ref)
 		if !ok {
@@ -446,6 +595,7 @@ func (p *Page) readTags(ctx context.Context, pc *pageContent) *pageTags {
 		}
 		number, seen := byLeaf[ref.Num]
 		if !seen {
+			figure(ref)
 			if g, ok := r.group(ref); ok {
 				if number, ok = byElem[g.elem]; !ok {
 					tags.groups = append(tags.groups, g)
@@ -463,6 +613,20 @@ func (p *Page) readTags(ctx context.Context, pc *pageContent) *pageTags {
 	for i, o := range pc.formOwners {
 		tags.forms[i] = block(o)
 	}
+	// The pictures of each figure. One may be the content of an element as
+	// a whole, with no marked content around it.
+	budget := treeBudget
+	for i := range pc.images {
+		img := &pc.images[i]
+		if ref, ok := p.imageOwner(ctx, st, pc, owners, img, &budget).(pdfobj.Ref); ok {
+			if k := figure(ref); k >= 0 {
+				fig := &tags.figures[k]
+				fig.images = true
+				fig.picture = fig.picture || (img.VX1-img.VX0 >= smallImagePoints && img.VY1-img.VY0 >= smallImagePoints)
+			}
+		}
+	}
+	slices.SortStableFunc(tags.figures, func(a, b tagFigure) int { return slices.Compare(a.path, b.path) })
 	if ctx.Err() != nil || len(tags.groups) == 0 {
 		return nil
 	}

@@ -93,6 +93,9 @@ type Image struct {
 	// on the side of showing more.
 	VX0, VY0, VX1, VY1 float64
 	Hidden             bool
+	// MCID is the identifier of the marked content that the image is drawn
+	// in, as Glyph.MCID is for a glyph, or -1.
+	MCID int
 	// Stream is the image XObject. It is nil for an inline image.
 	Stream *pdfobj.Stream
 	// Inline reports an image written into the content stream itself. Dict
@@ -869,6 +872,10 @@ func (in *Interp) image(img Image) {
 	}
 	if !finite(img.X0, img.Y0, img.X1, img.Y1) {
 		return
+	}
+	img.MCID = -1
+	if k := len(in.marks); k > 0 {
+		img.MCID = in.marks[k-1].mcid
 	}
 	img.VX0, img.VY0, img.VX1, img.VY1 = img.X0, img.Y0, img.X1, img.Y1
 	if c := in.gs.clip; c.set {
