@@ -86,6 +86,11 @@ type Block struct {
 	// tagged reports that the block is one the document's structure tree
 	// defines, and fixed that the tree also says what kind it is.
 	tagged, fixed bool
+	// cell reports that the tree makes the block a cell of a table.
+	cell bool
+	// path is the place in the tree of the element that the block is the
+	// content of.
+	path []int32
 }
 
 // Text returns the text of the block, one line of the page per line of
@@ -140,7 +145,7 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 		out[i] = Block{Box: Box(b.Box), Angle: b.Angle, Furniture: b.Furniture, Lines: make([]Line, len(b.Lines))}
 		if p.tags != nil && b.Group > 0 && b.Group <= len(p.tags.groups) {
 			g := &p.tags.groups[b.Group-1]
-			out[i].tagged = true
+			out[i].tagged, out[i].path = true, g.path
 			kind := g.kind
 			if kind == Heading && !headingSized(b) {
 				// Tagged as a heading, but a paragraph by its length: some
@@ -151,6 +156,7 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 				// A table cell is fixed too: its bold header is no heading.
 				out[i].Kind, out[i].Level, out[i].fixed = kind, g.level, true
 			}
+			out[i].cell = g.table != 0 && !p.looseCells[g.cell]
 		}
 		for j, l := range b.Lines {
 			line := Line{Box: Box(l.Box), RTL: l.RTL, compound: l.Compound, Words: make([]Word, len(l.Words))}
@@ -224,7 +230,7 @@ func (p *Page) layout(ctx context.Context, furniture bool) ([]layout.Block, erro
 		if err != nil {
 			return nil, publicErr(err)
 		}
-		tags := p.readTags(ctx)
+		tags := p.readTags(ctx, pc)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

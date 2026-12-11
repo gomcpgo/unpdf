@@ -109,6 +109,13 @@ type pageContent struct {
 	// layers holds, for each annotation that shows text, where its glyphs
 	// start in glyphs. They run to the next one's, or to the end.
 	layers []int
+	// formOwners holds the elements of the structure tree that own the
+	// marked content of the page's form XObjects, for those that number
+	// theirs apart from the page's: one form's after another's. formScopes
+	// says where each form's start and how many it has, by the key that the
+	// form has in the tree.
+	formOwners pdfobj.Array
+	formScopes map[int64][2]int
 }
 
 // contentBytes returns the page's content streams, decoded and joined. A
@@ -222,6 +229,7 @@ func (p *Page) interpret(ctx context.Context) (*pageContent, error) {
 				pc.shapes = append(pc.shapes, s)
 			}
 		},
+		Scope: func(key int64) (int, int) { return p.formScope(ctx, pc, key) },
 	}
 	if d.fonts == nil {
 		d.fonts = font.NewCache(d.f)
@@ -450,8 +458,8 @@ func (p *Page) visible(glyphs []content.Glyph, layers []int, tags *pageTags) ([]
 		if tags == nil || g.Artifact {
 			continue
 		}
-		if g.MCID >= 0 && g.MCID < len(tags.group) {
-			lg.Group = int(tags.group[g.MCID])
+		if g.MCID >= 0 {
+			lg.Group = int(tags.block(g.MCID))
 		}
 		if strings.TrimSpace(lg.Text) != "" {
 			if lg.Group != 0 {

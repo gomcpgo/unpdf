@@ -369,6 +369,9 @@ func images(ctx context.Context, args []string) error {
 			fmt.Printf("page %d, image %d: %d x %d pixels, %s, %d bits, %s, at %.0f,%.0f to %.0f,%.0f%s\n",
 				page.Number, i+1, img.Width, img.Height, space, img.BitsPerComponent, img.Format,
 				img.Box.X0, img.Box.Y0, img.Box.X1, img.Box.Y1, strings.Join(append([]string{""}, notes...), ", "))
+			if img.Alt != "" {
+				fmt.Printf("    described as: %s\n", img.Alt)
+			}
 			if *dir == "" {
 				continue
 			}

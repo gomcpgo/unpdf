@@ -169,7 +169,7 @@ go run github.com/gomcpgo/unpdf/cmd/unpdf images -out pictures report.pdf
   - Markdown built from these, with web links.
   - The outline with page numbers, link targets with their anchor text, comment annotations, and form fields with their values.
 - Tables:
-  - From the structure tree of a tagged PDF, with merged cells and header rows as tagged.
+  - From the structure tree of a tagged PDF, with merged cells and header rows as tagged. Where the tags leave out how many columns a cell covers, that is worked out from where its text stands over the columns, for a heading over a group of columns above all.
   - From ruling lines that form a grid, with merged cells. Rows that no rule separates, as in most statistical tables, are told apart by their lines of text, and row labels that stand outside the grid are taken in.
   - From text that lines up in columns over three or more rows, with no lines drawn. Cells of more than one line, currency signs set in a column of their own and labels that wrap are put back together.
   - Each with a confidence. Forms, charts, tables of contents and numbered lists, which can look like tables, score low. So does text that lines up among the curves and slanting lines of a diagram or a chart, or on a picture: the labels of a figure, not the cells of a table.
@@ -180,6 +180,7 @@ go run github.com/gomcpgo/unpdf/cmd/unpdf images -out pictures report.pdf
   - JPEG images as they are. JPEG 2000, JBIG2 (with its global segments) and CCITT fax images as they are too, not decoded, with the parameters a CCITT decoder needs.
   - Every other image as PNG: grey, RGB, CMYK, indexed, Lab and ICC-based colour at 1 to 16 bits per component, `/Decode` arrays, and soft masks, stencil masks and colour-key masks as transparency. Grey and RGB keep their bit depth, and an indexed image stays a palette image.
   - Small images and images repeated in the same place on the neighbouring pages are marked, and left out by default. The strips or tiles of a picture stored in pieces are not counted as small.
+  - The description that a tagged document gives of a figure, its alternative text, as the `Alt` of the figure's images. In Markdown it is a line where the figure stands in reading order, `![A chart of sales by region]()`, also for a figure drawn with lines and no image. A description that only repeats the figure's own text is left out.
 
 ## What does not work yet
 
@@ -187,7 +188,6 @@ go run github.com/gomcpgo/unpdf/cmd/unpdf images -out pictures report.pdf
 - Markdown tables have no merged cells: the text of a merged cell is in its first position and the rest are empty. Markdown has one header row, so where a table has several (`HeaderRows`), each column's heading is its headings from the top level down, joined with " / ". Where the header rows are not known, the first row is shown as the header row. They are known when the document tags them, when a ruled table rules off its header from rows of figures that no rule separates, and, in a table found by alignment, when figures or a rule show where the headings end; a heading set over several lines is then one cell.
 - Without tags, a heading at body size and weight is found only if the outline names it, a list whose bullets are drawn as graphics comes out as plain lines, and text set large for other reasons, such as the names on a title page, can be taken for a heading.
 - A tagged document is taken at its word. Where it tags its headings, text it tags as a paragraph is not made a heading for being bold, so a heading the author did not tag is missed.
-- Tagged content inside form XObjects that number their own marked content, and alternative text for figures, are not read.
 - A two-column layout whose columns hold only a word or two per line is read across, like a table.
 - In right-to-left text, a number next to a Latin phrase keeps its position on the page, which is ambiguous; vowel points may be attached to the wrong side of a letter.
 - Fonts whose only route to Unicode is a CFF font program's charset give U+FFFD, with a warning that names the font and counts the glyphs.

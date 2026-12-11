@@ -538,6 +538,18 @@ func trimLeaders(s string) string {
 // the rows that are left, so that the text taken off reads as text around
 // the table. It returns the cells taken off.
 func trimRows(t *Table) []TableCell {
+	return trim(t, false)
+}
+
+// trimTitle takes off the top of a table a title whose cell is known to
+// run the width of the table, and nothing else. It returns the cells taken
+// off.
+func trimTitle(t *Table) []TableCell {
+	return trim(t, true)
+}
+
+// trim does the work of trimRows, and with titleOnly that of trimTitle.
+func trim(t *Table, titleOnly bool) []TableCell {
 	if t.Cols < 2 {
 		return nil
 	}
@@ -559,6 +571,9 @@ func trimRows(t *Table) []TableCell {
 	}
 	apart := func(r int) bool {
 		in := info[r]
+		if titleOnly {
+			return in.filled == 1 && in.first.Col == 0 && in.first.ColSpan >= t.Cols
+		}
 		return in.filled == 1 && in.first.Col == 0 && (in.first.ColSpan >= t.Cols || in.cells == 1)
 	}
 	empty := func(r int) bool { return info[r].filled == 0 }
@@ -574,7 +589,7 @@ func trimRows(t *Table) []TableCell {
 	if !title {
 		top = 0
 	}
-	for bottom > top+2 && (apart(bottom-1) || empty(bottom-1)) {
+	for !titleOnly && bottom > top+2 && (apart(bottom-1) || empty(bottom-1)) {
 		note = note || apart(bottom-1)
 		bottom--
 	}

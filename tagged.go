@@ -8,7 +8,9 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode"
 
+	"github.com/gomcpgo/unpdf/internal/content"
 	"github.com/gomcpgo/unpdf/internal/layout"
 	"github.com/gomcpgo/unpdf/internal/pdfobj"
 )
@@ -32,8 +34,16 @@ const (
 	// maxKidIndex caps the remembered positions of elements among their
 	// siblings, over the whole document.
 	maxKidIndex = 1 << 20
-	// maxPageMCIDs caps the marked-content identifiers looked up on a page.
+	// maxPageMCIDs caps the marked-content identifiers looked up on a page,
+	// and as many again in its form XObjects.
 	maxPageMCIDs = 200_000
+	// maxFormScopes caps the form XObjects of a page whose marked content
+	// is looked up apart from the page's.
+	maxFormScopes = 256
+	// maxAltText caps the description of a figure, in characters, and
+	// maxPageFigures the figures of one page whose descriptions are kept.
+	maxAltText     = 2000
+	maxPageFigures = 200
 	// treeBudget caps the nodes visited in one search of a name tree or a
 	// number tree, so that a tree made to branch without end costs little.
 	treeBudget = 20_000
@@ -176,8 +186,66 @@ type tagGroup struct {
 type pageTags struct {
 	// group gives, for each marked-content identifier, the number of the
 	// block it is part of, counting from 1 in reading order; 0 for none.
-	group  []int32
+	group []int32
+	// forms does the same for the marked content of the page's form
+	// XObjects that number theirs apart: see pageContent.
+	forms  []int32
 	groups []tagGroup
+	// figures are the figures with a description that have content on the
+	// page, in the order of the tree.
+	figures []tagFigure
+}
+
+// tagFigure is a figure that the structure tree describes in words.
+type tagFigure struct {
+	path []int32 // the element's place in the tree
+	alt  string
+	// images reports that images are part of the figure, and picture that
+	// one of them is large enough to be a picture and not an icon or a
+	// bullet, as Image.Small has it.
+	images, picture bool
+}
+
+// block returns the number of the block that marked content is part of, or
+// 0, from the identifier its glyphs carry.
+func (t *pageTags) block(mcid int) int32 {
+	if mcid < len(t.group) {
+		return t.group[mcid]
+	}
+	if k := mcid - content.FormMCID; k >= 0 && k < len(t.forms) {
+		return t.forms[k]
+	}
+	return 0
+}
+
+// formScope looks up the owners of the marked content of a form XObject
+// that numbers it apart from the page's, by the form's key in the parent
+// tree. It returns where they start among those of the page's forms, and
+// how many there are.
+func (p *Page) formScope(ctx context.Context, pc *pageContent, key int64) (first, count int) {
+	if at, ok := pc.formScopes[key]; ok {
+		return at[0], at[1]
+	}
+	d := p.doc
+	st := d.structure(ctx)
+	if st == nil || len(pc.formScopes) >= maxFormScopes {
+		return 0, 0
+	}
+	budget := treeBudget
+	owners := d.f.Array(ctx, d.numberTree(ctx, st.parents, key, 0, &budget))
+	if ctx.Err() != nil {
+		return 0, 0
+	}
+	if room := maxPageMCIDs - len(pc.formOwners); len(owners) > room {
+		owners = owners[:room]
+	}
+	if pc.formScopes == nil {
+		pc.formScopes = map[int64][2]int{}
+	}
+	at := [2]int{len(pc.formOwners), len(owners)}
+	pc.formScopes[key] = at
+	pc.formOwners = append(pc.formOwners, owners...)
+	return at[0], at[1]
 }
 
 // structNode is an element on the way up from a page's content.
@@ -189,6 +257,9 @@ type structNode struct {
 	root   pdfobj.Ref  // the tree's root, for a child of it
 	path   []int32
 	depth  int
+	// alt is the element's description, once described says it was read.
+	alt       string
+	described bool
 }
 
 // tagReader reads the branches of the structure tree that reach one page.
@@ -261,6 +332,63 @@ func (r *tagReader) position(parent pdfobj.Ref, child int) int32 {
 		st.kidCount += len(index)
 	}
 	return index[child]
+}
+
+// figure returns the figure that the content owned by an element is part
+// of, when the tree describes that figure in words: its /Alt entry, which
+// says what a picture shows to a reader who cannot see it, or failing that
+// the text that /ActualText gives in the picture's place.
+func (r *tagReader) figure(leaf pdfobj.Ref) *structNode {
+	e := r.node(leaf, 0)
+	for e != nil && e.role != "Figure" {
+		e = e.parent
+	}
+	if e == nil {
+		return nil
+	}
+	if !e.described {
+		f := r.d.f
+		s, ok := f.String(r.ctx, e.dict["Alt"])
+		if !ok {
+			s, _ = f.String(r.ctx, e.dict["ActualText"])
+		}
+		e.alt, e.described = altText(pdfobj.DecodeText(s)), true
+	}
+	if e.alt == "" {
+		return nil
+	}
+	return e
+}
+
+// altText tidies a description from the document: one line, with nothing
+// that is not text, and no longer than maxAltText. A description with no
+// letter or digit in it, such as the "-" that some programs write, says
+// nothing and is dropped.
+func altText(s string) string {
+	var b strings.Builder
+	n, space, said := 0, false, false
+	for _, c := range s {
+		switch {
+		case c == unicode.ReplacementChar:
+			continue
+		case unicode.IsSpace(c) || unicode.IsControl(c):
+			space = b.Len() > 0
+			continue
+		}
+		if n++; n > maxAltText {
+			break
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(c)
+		said = said || unicode.IsLetter(c) || unicode.IsDigit(c)
+	}
+	if !said {
+		return ""
+	}
+	return b.String()
 }
 
 // group works out the block that the content owned by an element is part
@@ -365,37 +493,109 @@ func (r *tagReader) group(leaf pdfobj.Ref) (tagGroup, bool) {
 	return out, true
 }
 
-// readTags returns the structure tree's account of the page, or nil when
-// the document has no structure tree or the page has no entry in it.
-func (p *Page) readTags(ctx context.Context) *pageTags {
+// owners returns the elements that own the page's marked content, by its
+// identifiers.
+func (p *Page) owners(ctx context.Context, st *structTree) pdfobj.Array {
 	d := p.doc
-	st := d.structure(ctx)
-	if st == nil {
-		return nil
-	}
 	key, ok := d.f.Int(ctx, p.dict["StructParents"])
 	if !ok {
 		return nil
 	}
 	budget := treeBudget
 	owners := d.f.Array(ctx, d.numberTree(ctx, st.parents, key, 0, &budget))
-	if len(owners) == 0 {
-		return nil
-	}
 	if len(owners) > maxPageMCIDs {
 		owners = owners[:maxPageMCIDs]
 	}
+	return owners
+}
+
+// imageOwner returns the element that owns an image: the owner of the
+// marked content it is drawn in or, for an image that is the content of an
+// element as a whole, the element it names by its key in the parent tree.
+// owners are the owners of the page's own marked content, and budget what
+// is left for looking keys up.
+func (p *Page) imageOwner(ctx context.Context, st *structTree, pc *pageContent, owners pdfobj.Array, img *content.Image, budget *int) pdfobj.Object {
+	switch k := img.MCID - content.FormMCID; {
+	case k >= 0 && k < len(pc.formOwners):
+		return pc.formOwners[k]
+	case img.MCID >= 0 && img.MCID < len(owners):
+		return owners[img.MCID]
+	}
+	if img.Stream == nil {
+		return nil
+	}
+	d := p.doc
+	key, ok := d.f.Int(ctx, img.Stream.Dict["StructParent"])
+	if !ok {
+		return nil
+	}
+	return d.numberTree(ctx, st.parents, key, 0, budget)
+}
+
+// imageAlts returns a function that gives the description of an image of
+// the page: that of the figure it is part of in the structure tree. It is
+// nil when there is nothing to describe.
+func (p *Page) imageAlts(ctx context.Context, pc *pageContent) func(*content.Image) string {
+	st := p.doc.structure(ctx)
+	if st == nil || len(pc.images) == 0 {
+		return nil
+	}
+	r := &tagReader{ctx: ctx, d: p.doc, st: st, nodes: map[int]*structNode{}}
+	owners := p.owners(ctx, st)
+	budget := treeBudget
+	return func(img *content.Image) string {
+		if ref, ok := p.imageOwner(ctx, st, pc, owners, img, &budget).(pdfobj.Ref); ok {
+			if e := r.figure(ref); e != nil {
+				return e.alt
+			}
+		}
+		return ""
+	}
+}
+
+// readTags returns the structure tree's account of the page, or nil when
+// the document has no structure tree or neither the page nor a form XObject
+// drawn on it has an entry in it.
+func (p *Page) readTags(ctx context.Context, pc *pageContent) *pageTags {
+	d := p.doc
+	st := d.structure(ctx)
+	if st == nil {
+		return nil
+	}
+	owners := p.owners(ctx, st)
+	if len(owners)+len(pc.formOwners) == 0 {
+		return nil
+	}
 	r := &tagReader{ctx: ctx, d: d, st: st, nodes: map[int]*structNode{}}
-	tags := &pageTags{group: make([]int32, len(owners))}
+	tags := &pageTags{group: make([]int32, len(owners)), forms: make([]int32, len(pc.formOwners))}
 	byElem := map[int]int32{} // a block's element to its number
 	byLeaf := map[int]int32{} // an owning element to its block's number
-	for mcid, o := range owners {
+	// Where each figure is in tags.figures.
+	figures := map[*structNode]int{}
+	figure := func(ref pdfobj.Ref) int {
+		e := r.figure(ref)
+		if e == nil {
+			return -1
+		}
+		i, ok := figures[e]
+		if !ok {
+			if len(figures) >= maxPageFigures {
+				return -1
+			}
+			i = len(tags.figures)
+			figures[e] = i
+			tags.figures = append(tags.figures, tagFigure{path: e.path, alt: e.alt})
+		}
+		return i
+	}
+	block := func(o pdfobj.Object) int32 {
 		ref, ok := o.(pdfobj.Ref)
 		if !ok {
-			continue
+			return 0
 		}
 		number, seen := byLeaf[ref.Num]
 		if !seen {
+			figure(ref)
 			if g, ok := r.group(ref); ok {
 				if number, ok = byElem[g.elem]; !ok {
 					tags.groups = append(tags.groups, g)
@@ -405,8 +605,28 @@ func (p *Page) readTags(ctx context.Context) *pageTags {
 			}
 			byLeaf[ref.Num] = number
 		}
-		tags.group[mcid] = number
+		return number
 	}
+	for mcid, o := range owners {
+		tags.group[mcid] = block(o)
+	}
+	for i, o := range pc.formOwners {
+		tags.forms[i] = block(o)
+	}
+	// The pictures of each figure. One may be the content of an element as
+	// a whole, with no marked content around it.
+	budget := treeBudget
+	for i := range pc.images {
+		img := &pc.images[i]
+		if ref, ok := p.imageOwner(ctx, st, pc, owners, img, &budget).(pdfobj.Ref); ok {
+			if k := figure(ref); k >= 0 {
+				fig := &tags.figures[k]
+				fig.images = true
+				fig.picture = fig.picture || (img.VX1-img.VX0 >= smallImagePoints && img.VY1-img.VY0 >= smallImagePoints)
+			}
+		}
+	}
+	slices.SortStableFunc(tags.figures, func(a, b tagFigure) int { return slices.Compare(a.path, b.path) })
 	if ctx.Err() != nil || len(tags.groups) == 0 {
 		return nil
 	}
@@ -435,6 +655,9 @@ func (p *Page) readTags(ctx context.Context) *pageTags {
 	for i, g := range tags.group {
 		tags.group[i] = renumber[g]
 	}
+	for i, g := range tags.forms {
+		tags.forms[i] = renumber[g]
+	}
 	return tags
 }
 
@@ -460,7 +683,7 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 			continue
 		}
 		g := &p.tags.groups[b.Group-1]
-		if g.table == 0 || b.Angle != 0 {
+		if g.table == 0 {
 			continue
 		}
 		t := parts[g.table]
@@ -531,7 +754,7 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 
 		table := Table{Method: TableFromStructure, Confidence: 0.95, Box: cells[0].box}
 		taken := map[[2]int]bool{}
-		elems := map[[2]int]int{} // the element of the cell placed at a row and column
+		var cellElems []int // the element of each cell of the table
 		row, col, last := -1, 0, int32(-1)
 		rowElem := 0
 		headers := true
@@ -570,7 +793,7 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 			}
 			table.Cells = append(table.Cells, TableCell{Row: row, Col: col, RowSpan: rowSpan, ColSpan: colSpan,
 				Box: c.box, Text: cleanCell(strings.Join(c.text, "\n"))})
-			elems[[2]int{row, col}] = g.cell
+			cellElems = append(cellElems, g.cell)
 			table.Rows, table.Cols = max(table.Rows, row+1), max(table.Cols, col+colSpan)
 			table.Box.X0, table.Box.Y0 = min(table.Box.X0, c.box.X0), min(table.Box.Y0, c.box.Y0)
 			table.Box.X1, table.Box.Y1 = max(table.Box.X1, c.box.X1), max(table.Box.Y1, c.box.Y1)
@@ -585,20 +808,50 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 			table.HeaderRows = 1
 		}
 		// A title and notes tagged as rows of the table are text around it.
-		// Their places are looked up before the cells are moved about.
-		for _, c := range trimRows(&table) {
+		// They are looked for twice: by the places the tags give, and
+		// again once the columns are settled, since a title that the tags
+		// put in the middle of its row is known for one only when it is
+		// seen to run the width of the table.
+		trim := func(rows func(*Table) []TableCell) {
+			places := make([][2]int, len(table.Cells))
+			for i, c := range table.Cells {
+				places[i] = [2]int{c.Row, c.Col}
+			}
+			cut := map[[2]int]bool{}
+			for _, c := range rows(&table) {
+				cut[[2]int{c.Row, c.Col}] = true
+			}
+			if len(cut) == 0 {
+				return
+			}
 			if p.looseCells == nil {
 				p.looseCells = map[int]bool{}
 			}
-			p.looseCells[elems[[2]int{c.Row, c.Col}]] = true
+			kept := cellElems[:0]
+			for i, place := range places {
+				if cut[place] {
+					p.looseCells[cellElems[i]] = true
+				} else {
+					kept = append(kept, cellElems[i])
+				}
+			}
+			cellElems = kept
 		}
+		trim(trimRows)
 		if !rtl {
 			settleColumns(&table)
+			trim(trimTitle)
 		}
-		if table.HeaderRows == 0 {
+		switch {
+		case table.HeaderRows == 0:
 			// The tags name no header row, or named only the title that
 			// was just taken off: the text of the rows may still show one.
 			table.HeaderRows = textHeader(&table)
+		case groupHeading(&table, table.HeaderRows-1):
+			// The last row the tags name holds the heading of a group of
+			// columns, so the names of those columns are under it, and
+			// the header goes on as far as the text shows.
+			table.HeaderRows = max(table.HeaderRows, textHeader(&table))
 		}
 		switch {
 		case table.Cols < 2:
@@ -618,6 +871,8 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 // several rows, leaves the cells after it one column out. Where the table
 // has a row with a cell in every column, that row shows where the columns
 // are, and a row with fewer cells and no spans of its own is set by it.
+// The columns that each of its cells covers are worked out then too, and
+// reported as its ColSpan.
 func settleColumns(t *Table) {
 	rows := make([][]int, t.Rows) // the cells of each row, by index
 	spanned := make([]bool, t.Rows)
@@ -628,7 +883,6 @@ func settleColumns(t *Table) {
 		}
 	}
 	// Where each column's text lies, from the rows that fill every column.
-	type extent struct{ x0, x1 float64 }
 	columns := make([]extent, t.Cols)
 	guides := 0
 	for r, cells := range rows {
@@ -647,6 +901,12 @@ func settleColumns(t *Table) {
 	if guides == 0 || t.Cols < 2 {
 		return
 	}
+	// The rows above the first that fills every column: the headings.
+	header := 0
+	for header < t.Rows && (len(rows[header]) != t.Cols || spanned[header]) {
+		header++
+	}
+	var short []int // the rows that were set
 	for r, cells := range rows {
 		if len(cells) == 0 || len(cells) >= t.Cols || spanned[r] {
 			continue
@@ -682,8 +942,133 @@ func settleColumns(t *Table) {
 		for k, i := range cells {
 			t.Cells[i].Col = cols[k]
 		}
+		short = append(short, r)
+	}
+	// A cell of a short row that keeps clear of the text of the columns
+	// beside its own is in that column alone, and shows more of where the
+	// column lies: a heading centred over a column of figures set to the
+	// right.
+	for _, r := range short {
+		for _, i := range rows[r] {
+			c, box := t.Cells[i].Col, t.Cells[i].Box
+			if (c == 0 || box.X0 > columns[c-1].x1) && (c == t.Cols-1 || box.X1 < columns[c+1].x0) {
+				columns[c].x0, columns[c].x1 = math.Min(columns[c].x0, box.X0), math.Max(columns[c].x1, box.X1)
+			}
+		}
+	}
+	// Columns whose text runs into each other say nothing sure about what
+	// a cell covers.
+	for c := 1; c < t.Cols; c++ {
+		if columns[c].x0 <= columns[c-1].x1 {
+			return
+		}
+	}
+	for _, r := range short {
+		spread(t, rows[r], columns, r < header)
 	}
 }
+
+const (
+	// spanOverlap is how far, in points, the text of a cell must reach
+	// over the text of a column to stand over it. The text of one column
+	// cannot reach into the next at all; this allows for the slant of a
+	// letter.
+	spanOverlap = 2
+	// spanCentred is how near the middle of a run of columns the middle of
+	// a cell's text must be to be centred on the run, as a share of the
+	// run's width.
+	spanCentred = 0.03
+)
+
+// spread works out the columns that each cell of a short row covers, for a
+// row whose tags declare no span, and sets ColSpan. cells are the row's
+// cells from the left, already under their columns, and columns is where
+// each column's text lies. heading says that the row is one of the
+// table's headings.
+//
+// The text of a cell stays inside the cell, and the text of a column inside
+// the column. So a cell whose text stands over the text of two columns
+// covers both. A heading centred over a group of columns often stops short
+// of the first and the last of them; a heading that is known to be merged,
+// by standing over two columns or more, therefore covers the run of free
+// columns that its row leaves it, when its text is centred on that run.
+// That is for headings only: under them a line that runs across the
+// columns is a note or a label set from the left, and a long one is near
+// the middle of the table by its length alone.
+func spread(t *Table, cells []int, columns []extent, heading bool) {
+	// Where each column begins and ends: halfway between its text and
+	// its neighbour's, and at the table's edges where the text ends.
+	left := func(c int) float64 {
+		if c == 0 {
+			return columns[0].x0
+		}
+		return (columns[c-1].x1 + columns[c].x0) / 2
+	}
+	right := func(c int) float64 {
+		if c == len(columns)-1 {
+			return columns[c].x1
+		}
+		return (columns[c].x1 + columns[c+1].x0) / 2
+	}
+	over := func(box Box, c int) bool {
+		return math.Min(box.X1, columns[c].x1)-math.Max(box.X0, columns[c].x0) > spanOverlap
+	}
+	free := 0 // the first column the cells so far leave free
+	for k, i := range cells {
+		c := &t.Cells[i]
+		limit := len(columns) // the column of the next cell
+		if k+1 < len(cells) {
+			limit = t.Cells[cells[k+1]].Col
+		}
+		first, last := c.Col, c.Col
+		for last+1 < limit && over(c.Box, last+1) {
+			last++
+		}
+		if heading && last > first && (free < first || last < limit-1) {
+			// A merged heading. It covers all the columns its row leaves
+			// free when it is centred on them.
+			middle := (c.Box.X0 + c.Box.X1) / 2
+			x0, x1 := left(free), right(limit-1)
+			if math.Abs(middle-(x0+x1)/2) <= spanCentred*(x1-x0) {
+				first, last = free, limit-1
+			}
+		}
+		c.Col, c.ColSpan = first, last-first+1
+		free = last + 1
+	}
+}
+
+// groupHeading reports whether a row of a table holds the heading of a
+// group of columns: a cell that covers two columns or more, though not the
+// whole table, with two cells or more under it in the next row.
+func groupHeading(t *Table, row int) bool {
+	var over, under []*TableCell
+	for i := range t.Cells {
+		switch c := &t.Cells[i]; {
+		case c.Text == "":
+		case c.Row == row && c.ColSpan < t.Cols:
+			over = append(over, c)
+		case c.Row == row+1:
+			under = append(under, c)
+		}
+	}
+	for _, c := range over {
+		n := 0
+		for _, u := range under {
+			if u.Col >= c.Col && u.Col < c.Col+c.ColSpan {
+				n++
+			}
+		}
+		if n >= 2 {
+			return true
+		}
+	}
+	return false
+
+}
+
+// extent is where the text of a column lies across the page.
+type extent struct{ x0, x1 float64 }
 
 // maxTableSide caps the rows and columns of a table read from tags.
 const maxTableSide = 1000

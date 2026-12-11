@@ -5,6 +5,41 @@ All notable changes to this package are recorded here. The format follows
 [semantic versioning](https://semver.org/). Until 1.0 the exported API may
 still change in a minor version; each such change is listed here.
 
+## [Unreleased]
+
+### Added
+
+- `Image.Alt`: the description that a tagged document gives of the figure an
+  image is part of, its alternative text (#9).
+- Markdown writes the description of a figure where the figure stands in
+  reading order, as a picture with alternative text and no file:
+  `![A chart of sales by region]()`. A figure drawn with lines, which has
+  no image, is described too. A description that only repeats the figure's
+  own text is left out, and so is that of a figure made of images too small
+  to be pictures (#9).
+
+### Changed
+
+- Tables read from structure tags report the columns a cell covers where the
+  tags leave `ColSpan` out: a heading that stands over several columns, or
+  is centred on the columns its row leaves free, has its `ColSpan`, and
+  Markdown says it over each of those columns (#7).
+- A title tagged as a cell in the middle of a table's first row is text
+  above the table, not a row of it (#7).
+- A cell of a tagged table whose text is set sideways is part of the table.
+  It was left out, and Markdown gave its text beside the table (#7).
+- Where the last header row that the tags name holds the heading of a group
+  of columns, the rows under it that name those columns are header rows
+  too (#7).
+- Text drawn by a form XObject that numbers its marked content apart from
+  the page's, with a `/StructParents` entry of its own, is read by its
+  tags. It counted as untagged text, and a page with much of it was laid
+  out from its geometry and not from the structure tree (#9).
+- A heading that the structure tree names and the page has no text for,
+  such as a title drawn as a picture, no longer counts as a sign that the
+  document tags its headings, which stops untagged text from being made a
+  heading for its size or weight (#9).
+
 ## [0.1.0] - 2026-12-02
 
 The first tagged version. It needs Go 1.25 or later, and nothing outside the
