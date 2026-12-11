@@ -227,7 +227,7 @@ func (p *Page) layout(ctx context.Context, furniture bool) ([]layout.Block, erro
 		if err != nil {
 			return nil, publicErr(err)
 		}
-		tags := p.readTags(ctx)
+		tags := p.readTags(ctx, pc)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

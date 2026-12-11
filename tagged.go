@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gomcpgo/unpdf/internal/content"
 	"github.com/gomcpgo/unpdf/internal/layout"
 	"github.com/gomcpgo/unpdf/internal/pdfobj"
 )
@@ -32,8 +33,12 @@ const (
 	// maxKidIndex caps the remembered positions of elements among their
 	// siblings, over the whole document.
 	maxKidIndex = 1 << 20
-	// maxPageMCIDs caps the marked-content identifiers looked up on a page.
+	// maxPageMCIDs caps the marked-content identifiers looked up on a page,
+	// and as many again in its form XObjects.
 	maxPageMCIDs = 200_000
+	// maxFormScopes caps the form XObjects of a page whose marked content
+	// is looked up apart from the page's.
+	maxFormScopes = 256
 	// treeBudget caps the nodes visited in one search of a name tree or a
 	// number tree, so that a tree made to branch without end costs little.
 	treeBudget = 20_000
@@ -176,8 +181,53 @@ type tagGroup struct {
 type pageTags struct {
 	// group gives, for each marked-content identifier, the number of the
 	// block it is part of, counting from 1 in reading order; 0 for none.
-	group  []int32
+	group []int32
+	// forms does the same for the marked content of the page's form
+	// XObjects that number theirs apart: see pageContent.
+	forms  []int32
 	groups []tagGroup
+}
+
+// block returns the number of the block that marked content is part of, or
+// 0, from the identifier its glyphs carry.
+func (t *pageTags) block(mcid int) int32 {
+	if mcid < len(t.group) {
+		return t.group[mcid]
+	}
+	if k := mcid - content.FormMCID; k >= 0 && k < len(t.forms) {
+		return t.forms[k]
+	}
+	return 0
+}
+
+// formScope looks up the owners of the marked content of a form XObject
+// that numbers it apart from the page's, by the form's key in the parent
+// tree. It returns where they start among those of the page's forms, and
+// how many there are.
+func (p *Page) formScope(ctx context.Context, pc *pageContent, key int64) (first, count int) {
+	if at, ok := pc.formScopes[key]; ok {
+		return at[0], at[1]
+	}
+	d := p.doc
+	st := d.structure(ctx)
+	if st == nil || len(pc.formScopes) >= maxFormScopes {
+		return 0, 0
+	}
+	budget := treeBudget
+	owners := d.f.Array(ctx, d.numberTree(ctx, st.parents, key, 0, &budget))
+	if ctx.Err() != nil {
+		return 0, 0
+	}
+	if room := maxPageMCIDs - len(pc.formOwners); len(owners) > room {
+		owners = owners[:room]
+	}
+	if pc.formScopes == nil {
+		pc.formScopes = map[int64][2]int{}
+	}
+	at := [2]int{len(pc.formOwners), len(owners)}
+	pc.formScopes[key] = at
+	pc.formOwners = append(pc.formOwners, owners...)
+	return at[0], at[1]
 }
 
 // structNode is an element on the way up from a page's content.
@@ -366,33 +416,33 @@ func (r *tagReader) group(leaf pdfobj.Ref) (tagGroup, bool) {
 }
 
 // readTags returns the structure tree's account of the page, or nil when
-// the document has no structure tree or the page has no entry in it.
-func (p *Page) readTags(ctx context.Context) *pageTags {
+// the document has no structure tree or neither the page nor a form XObject
+// drawn on it has an entry in it.
+func (p *Page) readTags(ctx context.Context, pc *pageContent) *pageTags {
 	d := p.doc
 	st := d.structure(ctx)
 	if st == nil {
 		return nil
 	}
-	key, ok := d.f.Int(ctx, p.dict["StructParents"])
-	if !ok {
-		return nil
+	var owners pdfobj.Array
+	if key, ok := d.f.Int(ctx, p.dict["StructParents"]); ok {
+		budget := treeBudget
+		owners = d.f.Array(ctx, d.numberTree(ctx, st.parents, key, 0, &budget))
+		if len(owners) > maxPageMCIDs {
+			owners = owners[:maxPageMCIDs]
+		}
 	}
-	budget := treeBudget
-	owners := d.f.Array(ctx, d.numberTree(ctx, st.parents, key, 0, &budget))
-	if len(owners) == 0 {
+	if len(owners)+len(pc.formOwners) == 0 {
 		return nil
-	}
-	if len(owners) > maxPageMCIDs {
-		owners = owners[:maxPageMCIDs]
 	}
 	r := &tagReader{ctx: ctx, d: d, st: st, nodes: map[int]*structNode{}}
-	tags := &pageTags{group: make([]int32, len(owners))}
+	tags := &pageTags{group: make([]int32, len(owners)), forms: make([]int32, len(pc.formOwners))}
 	byElem := map[int]int32{} // a block's element to its number
 	byLeaf := map[int]int32{} // an owning element to its block's number
-	for mcid, o := range owners {
+	block := func(o pdfobj.Object) int32 {
 		ref, ok := o.(pdfobj.Ref)
 		if !ok {
-			continue
+			return 0
 		}
 		number, seen := byLeaf[ref.Num]
 		if !seen {
@@ -405,7 +455,13 @@ func (p *Page) readTags(ctx context.Context) *pageTags {
 			}
 			byLeaf[ref.Num] = number
 		}
-		tags.group[mcid] = number
+		return number
+	}
+	for mcid, o := range owners {
+		tags.group[mcid] = block(o)
+	}
+	for i, o := range pc.formOwners {
+		tags.forms[i] = block(o)
 	}
 	if ctx.Err() != nil || len(tags.groups) == 0 {
 		return nil
@@ -434,6 +490,9 @@ func (p *Page) readTags(ctx context.Context) *pageTags {
 	tags.groups = sorted
 	for i, g := range tags.group {
 		tags.group[i] = renumber[g]
+	}
+	for i, g := range tags.forms {
+		tags.forms[i] = renumber[g]
 	}
 	return tags
 }

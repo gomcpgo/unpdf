@@ -87,12 +87,12 @@ func (d *Document) style(ctx context.Context) (*styleModel, error) {
 		if err != nil {
 			return nil, err
 		}
-		if page.tags != nil {
-			for _, g := range page.tags.groups {
-				tagged = tagged || g.kind == Heading
-			}
-		}
 		for _, b := range blocks {
+			// A heading that the tree names and the page has no text for, one
+			// drawn as a picture, tells nothing about the headings in the text.
+			if page.tags != nil && b.Group > 0 && b.Group <= len(page.tags.groups) {
+				tagged = tagged || page.tags.groups[b.Group-1].kind == Heading
+			}
 			if b.Furniture || b.Angle != 0 {
 				continue
 			}

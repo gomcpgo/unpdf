@@ -425,6 +425,7 @@ func FuzzRun(f *testing.F) {
 	f.Add([]byte("q 1 0 0 1 5 5 cm /Outer Do Q /Self Do /Img Do"))
 	f.Add([]byte("/P << /MCID 1 /ActualText (x) >> BDC BT /F2 9 Tf (y) Tj ET EMC BI /W 1 /H 1 ID \x00 EI"))
 	f.Add([]byte("BT /F2 10 Tf 0 1 -1 0 9 9 Tm 3 Tr 50 Tz 2 Tc 1 Tw 4 Ts (x y) Tj ET"))
+	f.Add([]byte("/P << /MCID 2 >> BDC /Own Do EMC /Own Do"))
 	b := pdftest.New()
 	f1 := b.Add(`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`)
 	cid := b.Add(`<< /Type /Font /Subtype /CIDFontType0 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /W [1 [500 600] 10 20 300] >>`)
@@ -432,7 +433,8 @@ func FuzzRun(f *testing.F) {
 	self := b.Reserve()
 	b.SetStream(self, fmt.Sprintf("<< /Subtype /Form /Resources << /XObject << /Self %d 0 R >> >> >>", self), []byte("/Self Do"))
 	img := b.AddStream("<< /Subtype /Image >>", nil)
-	res := fmt.Sprintf("<< /Font << /F1 %d 0 R /F2 %d 0 R >> /XObject << /Self %d 0 R /Outer %d 0 R /Img %d 0 R >> >>", f1, f2, self, self, img)
+	own := b.AddStream("<< /Subtype /Form /StructParents 3 >>", []byte("/P << /MCID 1 >> BDC BT /F1 9 Tf (in) Tj ET EMC /Self Do"))
+	res := fmt.Sprintf("<< /Font << /F1 %d 0 R /F2 %d 0 R >> /XObject << /Self %d 0 R /Outer %d 0 R /Img %d 0 R /Own %d 0 R >> >>", f1, f2, self, self, img, own)
 	b.Pages(pdftest.PageSpec{Resources: res})
 	data := b.Bytes()
 	file, err := reader.Open(ctx, bytes.NewReader(data), int64(len(data)), "", reader.Limits{})
@@ -449,8 +451,12 @@ func FuzzRun(f *testing.F) {
 				if math.IsNaN(g.X+g.Y+g.DX+g.DY+g.Size) || math.IsInf(g.X+g.Y+g.DX+g.DY+g.Size, 0) {
 					t.Fatalf("non-finite glyph %+v", g)
 				}
+				if g.MCID < -1 || g.MCID >= FormMCID+5 {
+					t.Fatalf("identifier %d", g.MCID)
+				}
 				return n < 10000
 			},
+			Scope: func(key int64) (int, int) { return int(key), 2 },
 			Image: func(Image) {},
 			Rule: func(r Rule) {
 				if math.IsNaN(r.X0+r.Y0+r.X1+r.Y1) || math.IsInf(r.X0+r.Y0+r.X1+r.Y1, 0) {
@@ -591,5 +597,47 @@ func TestMarkedContentInForms(t *testing.T) {
 	glyphs, _ := fx.run("/Fm Do /P << /MCID 7 >> BDC /Fm Do EMC")
 	if len(glyphs) != 4 || glyphs[0].MCID != -1 || glyphs[2].MCID != 7 {
 		t.Errorf("identifiers: %d glyphs, %d and %d", len(glyphs), glyphs[0].MCID, glyphs[2].MCID)
+	}
+}
+
+func TestMarkedContentInFormsWithTheirOwnNumbers(t *testing.T) {
+	text := func(id int, s string) string {
+		return fmt.Sprintf("/P << /MCID %d >> BDC BT /F1 10 Tf (%s) Tj ET EMC ", id, s)
+	}
+	fx := newFixture(t, func(b *pdftest.Builder) string {
+		form := func(more, content string) int {
+			return b.AddStream("<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] "+more+" >>", []byte(content))
+		}
+		// A form with two identifiers of its own. It uses a third that it
+		// has not got, and draws a form with none and a form with others.
+		own := form("/StructParents 4", text(0, "a")+text(2, "b")+"/Plain Do /Other Do "+text(1, "c"))
+		plain := form("", text(0, "p"))
+		other := form("/StructParents 5", text(1, "o"))
+		wild := form("/StructParents 9", text(0, "w"))
+		return fmt.Sprintf("/Own %d 0 R /Plain %d 0 R /Other %d 0 R /Wild %d 0 R", own, plain, other, wild)
+	})
+	var glyphs []Glyph
+	scope := func(key int64) (int, int) {
+		switch key {
+		case 4:
+			return 0, 2
+		case 5:
+			return 2, 3
+		}
+		return FormMCID - 1, 2 // more than there is room for
+	}
+	in := New(fx.f, font.NewCache(fx.f), Sink{Glyph: func(g *Glyph) bool { glyphs = append(glyphs, *g); return true }, Scope: scope})
+	in.Run(ctx, []byte(text(1, "x")+"/Own Do /Wild Do "+text(2, "y")+text(FormMCID, "z")), fx.res, Identity)
+	want := []struct {
+		text string
+		mcid int
+	}{{"x", 1}, {"a", FormMCID}, {"b", -1}, {"p", -1}, {"o", FormMCID + 3}, {"c", FormMCID + 1}, {"w", -1}, {"y", 2}, {"z", -1}}
+	if len(glyphs) != len(want) {
+		t.Fatalf("%d glyphs, want %d", len(glyphs), len(want))
+	}
+	for i, w := range want {
+		if glyphs[i].Text != w.text || glyphs[i].MCID != w.mcid {
+			t.Errorf("glyph %d = %q with identifier %d, want %q with %d", i, glyphs[i].Text, glyphs[i].MCID, w.text, w.mcid)
+		}
 	}
 }

@@ -20,6 +20,14 @@ still change in a minor version; each such change is listed here.
 - Where the last header row that the tags name holds the heading of a group
   of columns, the rows under it that name those columns are header rows
   too (#7).
+- Text drawn by a form XObject that numbers its marked content apart from
+  the page's, with a `/StructParents` entry of its own, is read by its
+  tags. It counted as untagged text, and a page with much of it was laid
+  out from its geometry and not from the structure tree (#9).
+- A heading that the structure tree names and the page has no text for,
+  such as a title drawn as a picture, no longer counts as a sign that the
+  document tags its headings, which stops untagged text from being made a
+  heading for its size or weight (#9).
 
 ## [0.1.0] - 2026-12-02
 

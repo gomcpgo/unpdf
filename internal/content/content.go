@@ -68,7 +68,8 @@ type Glyph struct {
 	// nor stroked, as an OCR layer over a scanned image is.
 	Invisible bool
 	// MCID is the marked-content identifier that ties the glyph to the
-	// structure tree, or -1.
+	// structure tree, or -1. Inside a form XObject that numbers its marked
+	// content apart from the page's, it is FormMCID or more: see Sink.Scope.
 	MCID int
 	// Artifact reports that the glyph is inside marked content tagged as an
 	// artifact: page furniture such as running heads and page numbers.
@@ -133,7 +134,18 @@ type Sink struct {
 	// Shape is called for every other piece of a painted path: curves and
 	// lines that slant. Where these are, there is a figure and not a table.
 	Shape func(Shape)
+	// Scope is called before a form XObject that numbers its marked content
+	// apart from the page's is run. key is the form's /StructParents entry,
+	// which is where the structure tree lists the owners of that content.
+	// The form's identifiers 0 to count-1 are then reported as FormMCID +
+	// first and upwards, and any others not at all. With no Scope, or a
+	// count of 0, the form's marked content has no identifiers.
+	Scope func(key int64) (first, count int)
 }
+
+// FormMCID is where the identifiers of marked content inside form XObjects
+// start. An identifier of the page's own content is below it.
+const FormMCID = 1 << 30
 
 const (
 	maxFormDepth  = 24
@@ -246,6 +258,10 @@ type Interp struct {
 	clipNow bool // W or W* seen: the path becomes the clip when it ends
 	ops     int
 	stopped bool
+
+	// mcids is how many marked-content identifiers the stream being run may
+	// use, and mcid0 what its first one is reported as.
+	mcid0, mcids int
 }
 
 // New returns an interpreter that reads from f, loads fonts through fonts
@@ -264,6 +280,7 @@ func (in *Interp) Run(ctx context.Context, data []byte, res pdfobj.Dict, ctm Mat
 	in.tm, in.tlm = Identity, Identity
 	in.marks = in.marks[:0]
 	in.depth, in.ops, in.stopped = 0, 0, false
+	in.mcid0, in.mcids = 0, FormMCID
 	in.path, in.clipNow = box{}, false
 	in.segs, in.rects, in.hasCur = in.segs[:0], in.rects[:0], false
 	in.shapes, in.shape = in.shapes[:0], box{}
@@ -564,8 +581,8 @@ func (in *Interp) pushMark(tag pdfobj.Name, props pdfobj.Dict) {
 	if props != nil {
 		// Identifiers inside a form XObject are numbered apart from the
 		// page's own, and would be mistaken for them.
-		if id, ok := in.f.Int(in.ctx, props["MCID"]); ok && id >= 0 && id < 1<<31 && in.depth == 0 {
-			m.mcid = int(id)
+		if id, ok := in.f.Int(in.ctx, props["MCID"]); ok && id >= 0 && id < int64(in.mcids) {
+			m.mcid = in.mcid0 + int(id)
 		}
 		// Text that says it could not be told is no replacement: some
 		// producers write U+FFFD there over glyphs that decode well.
@@ -1015,6 +1032,13 @@ func (in *Interp) xobject(o pdfobj.Object, parent *resources) {
 	// A form runs in its own graphics state and outside any text object.
 	saved, savedStack := in.gs, in.stack
 	savedTm, savedTlm, savedMarks := in.tm, in.tlm, len(in.marks)
+	savedFirst, savedCount := in.mcid0, in.mcids
+	in.mcid0, in.mcids = 0, 0
+	if key, ok := in.f.Int(in.ctx, st.Dict["StructParents"]); ok && in.sink.Scope != nil {
+		if first, count := in.sink.Scope(key); first >= 0 && count > 0 && count <= FormMCID && first <= FormMCID-count {
+			in.mcid0, in.mcids = FormMCID+first, count
+		}
+	}
 	in.stack = nil
 	in.path, in.clipNow = box{}, false
 	in.segs, in.rects, in.hasCur = in.segs[:0], in.rects[:0], false
@@ -1023,6 +1047,7 @@ func (in *Interp) xobject(o pdfobj.Object, parent *resources) {
 	in.depth++
 	in.run(data, res)
 	in.depth--
+	in.mcid0, in.mcids = savedFirst, savedCount
 	in.gs, in.stack = saved, savedStack
 	in.tm, in.tlm = savedTm, savedTlm
 	if len(in.marks) > savedMarks {

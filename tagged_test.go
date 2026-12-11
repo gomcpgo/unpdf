@@ -639,3 +639,211 @@ func TestTaggedCellSetSideways(t *testing.T) {
 		t.Errorf("Markdown:\n%s", md)
 	}
 }
+
+// A form XObject may number its marked content apart from the page's, with
+// an entry of its own in the parent tree.
+func TestTaggedFormXObject(t *testing.T) {
+	b := pdftest.New()
+	font := b.Add(helvetica)
+	e := map[string]int{}
+	for _, name := range strings.Fields("root doc first inform1 inform2 last other parents") {
+		e[name] = b.Reserve()
+	}
+	ref := func(names ...string) string {
+		var out []string
+		for _, n := range names {
+			out = append(out, fmt.Sprintf("%d 0 R", e[n]))
+		}
+		return strings.Join(out, " ")
+	}
+	b.Set(e["root"], fmt.Sprintf("<< /Type /StructTreeRoot /K %s /ParentTree %s >>", ref("doc"), ref("parents")))
+	b.Set(e["doc"], fmt.Sprintf("<< /Type /StructElem /S /Document /P %s /K [%s] >>", ref("root"), ref("first", "inform1", "inform2", "last", "other")))
+	for _, name := range strings.Fields("first inform1 inform2 last other") {
+		b.Set(e[name], fmt.Sprintf("<< /Type /StructElem /S /P /P %s /K 0 >>", ref("doc")))
+	}
+	// The page has the key 0, the first form 1 and the third 3. The second
+	// form names a key that the tree has not got.
+	b.Set(e["parents"], fmt.Sprintf("<< /Nums [0 [%s] 1 [%s] 3 [%s]] >>", ref("first", "last"), ref("inform1", "inform2"), ref("other")))
+	mc := func(id, y int, text string) string {
+		return fmt.Sprintf("/P << /MCID %d >> BDC BT /F1 10 Tf 72 %d Td (%s) Tj ET EMC ", id, y, text)
+	}
+	form := func(key int, content string) int {
+		return b.AddStream(fmt.Sprintf("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /StructParents %d >>", key), []byte(content))
+	}
+	// The first form's third identifier is one it has not got: its text is
+	// not the third form's, whose identifiers come next.
+	fm1 := form(1, mc(0, 700, "Drawn by a form and read second.")+mc(1, 680, "Drawn by the form too and read third.")+mc(2, 500, "stray"))
+	fm2 := form(2, mc(0, 480, "lost"))
+	fm3 := form(3, mc(0, 560, "Drawn by another form and read last."))
+	res := fmt.Sprintf("<< /Font << /F1 %d 0 R >> /XObject << /Fm1 %d 0 R /Fm2 %d 0 R /Fm3 %d 0 R >> >>", font, fm1, fm2, fm3)
+	// On the page the tree's last paragraph of the page stands first and
+	// its first one last.
+	content := mc(1, 740, "Set at the top of the page and read fourth.") + "/Fm1 Do /Fm2 Do /Fm3 Do " + mc(0, 600, "Set under the forms and read first.")
+	content += "/Fm3 Do" // drawn twice, looked up once
+	b.CatalogExtra = fmt.Sprintf("/StructTreeRoot %s /MarkInfo << /Marked true >>", ref("root"))
+	b.Pages(pdftest.PageSpec{Content: content, Resources: res, Extra: "/StructParents 0"})
+
+	p, _ := openBytes(t, b.Bytes(), Options{}).Page(ctx, 1)
+	blocks, err := p.Blocks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tagged, loose []string
+	for _, b := range blocks {
+		if b.tagged {
+			tagged = append(tagged, b.Text())
+		} else {
+			loose = append(loose, b.Text())
+		}
+	}
+	want := []string{"Set under the forms and read first.", "Drawn by a form and read second.", "Drawn by the form too and read third.",
+		"Set at the top of the page and read fourth.", "Drawn by another form and read last."}
+	if !reflect.DeepEqual(tagged, want) {
+		t.Errorf("tagged blocks:\n got %q\nwant %q", tagged, want)
+	}
+	if want := []string{"stray", "lost"}; !reflect.DeepEqual(loose, want) {
+		t.Errorf("blocks outside the tree: got %q, want %q", loose, want)
+	}
+	if n := len(p.content.formOwners); n != 3 {
+		t.Errorf("%d owners of marked content in forms, want 3", n)
+	}
+}
+
+// taggedText builds a tagged page of one element for each item, set one
+// under the other. An item is "P:text"; "P*:text" sets it in bold and
+// "H1 14:text" at 14 points, where the rest are at 10. An item with no text
+// is an element whose content is a drawing.
+func taggedText(t *testing.T, items ...string) *Document {
+	t.Helper()
+	b := pdftest.New()
+	res := fmt.Sprintf("<< /Font << /F1 %d 0 R /F2 %d 0 R >> >>", b.Add(helvetica), b.Add(helveticaBold))
+	root, doc, parents := b.Reserve(), b.Reserve(), b.Reserve()
+	var kids, content []string
+	y := 740
+	for id, item := range items {
+		head, text, _ := strings.Cut(item, ":")
+		role, size, _ := strings.Cut(head, " ")
+		font := "F1"
+		if strings.HasSuffix(role, "*") {
+			role, font = strings.TrimSuffix(role, "*"), "F2"
+		}
+		if size == "" {
+			size = "10"
+		}
+		kids = append(kids, fmt.Sprintf("%d 0 R", b.Add(fmt.Sprintf("<< /Type /StructElem /S /%s /P %d 0 R /K %d >>", role, doc, id))))
+		shown := fmt.Sprintf("BT /%s %s Tf 72 %d Td (%s) Tj ET", font, size, y, text)
+		if text == "" {
+			shown = fmt.Sprintf("72 %d 200 12 re f", y)
+		}
+		content = append(content, fmt.Sprintf("/%s << /MCID %d >> BDC %s EMC", role, id, shown))
+		y -= 24
+	}
+	b.Set(root, fmt.Sprintf("<< /Type /StructTreeRoot /K %d 0 R /ParentTree %d 0 R >>", doc, parents))
+	b.Set(doc, fmt.Sprintf("<< /Type /StructElem /S /Document /P %d 0 R /K [%s] >>", root, strings.Join(kids, " ")))
+	b.Set(parents, fmt.Sprintf("<< /Nums [0 [%s]] >>", strings.Join(kids, " ")))
+	b.CatalogExtra = fmt.Sprintf("/StructTreeRoot %d 0 R /MarkInfo << /Marked true >>", root)
+	b.Pages(pdftest.PageSpec{Content: strings.Join(content, " "), Resources: res, Extra: "/StructParents 0"})
+	return openBytes(t, b.Bytes(), Options{})
+}
+
+// headingsOf returns the text of the headings of a document's first page.
+func headingsOf(t *testing.T, doc *Document) []string {
+	t.Helper()
+	p, _ := doc.Page(ctx, 1)
+	blocks, err := p.Blocks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, b := range blocks {
+		if b.Kind == Heading {
+			out = append(out, b.Text())
+		}
+	}
+	return out
+}
+
+func TestHeadingsOfATaggedDocument(t *testing.T) {
+	body := []string{"P:Revenue grew in every region, and fastest in the north.", "P:Costs fell for the third year running, as the plan foresaw."}
+	// Where the document tags its headings, bold text that it tags as a
+	// paragraph is a paragraph.
+	doc := taggedText(t, append([]string{"H1 14:Annual report", "P*:Summary"}, body...)...)
+	if got, want := headingsOf(t, doc), []string{"Annual report"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("headings = %q, want %q", got, want)
+	}
+	// A heading that the tree names and the page has no text for, a title
+	// drawn as a picture, does not show how the document tags the headings
+	// in its text.
+	doc = taggedText(t, append([]string{"H1:", "P*:Summary"}, body...)...)
+	if got, want := headingsOf(t, doc), []string{"Summary"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("headings beside a drawn one = %q, want %q", got, want)
+	}
+}
+
+// What is looked up for the forms of one page is capped: how many forms,
+// and how many owners of marked content between them.
+func TestTaggedFormLimits(t *testing.T) {
+	build := func(forms int, owners func(form int) int, content func(form int) string) *Page {
+		b := pdftest.New()
+		font := b.Add(helvetica)
+		root, doc, para, parents := b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve()
+		b.Set(root, fmt.Sprintf("<< /Type /StructTreeRoot /K %d 0 R /ParentTree %d 0 R >>", doc, parents))
+		b.Set(doc, fmt.Sprintf("<< /Type /StructElem /S /Document /P %d 0 R /K [%d 0 R] >>", root, para))
+		b.Set(para, fmt.Sprintf("<< /Type /StructElem /S /P /P %d 0 R /K 0 >>", doc))
+		var nums, xobjects, page strings.Builder
+		for i := 1; i <= forms; i++ {
+			fmt.Fprintf(&nums, "%d [%s] ", i, strings.Repeat(fmt.Sprintf("%d 0 R ", para), owners(i)))
+			form := b.AddStream(fmt.Sprintf("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /StructParents %d >>", i), []byte(content(i)))
+			fmt.Fprintf(&xobjects, "/Fm%d %d 0 R ", i, form)
+			fmt.Fprintf(&page, "/Fm%d Do ", i)
+		}
+		b.Set(parents, fmt.Sprintf("<< /Nums [%s] >>", nums.String()))
+		b.CatalogExtra = fmt.Sprintf("/StructTreeRoot %d 0 R /MarkInfo << /Marked true >>", root)
+		b.Pages(pdftest.PageSpec{Content: page.String(), Resources: fmt.Sprintf("<< /Font << /F1 %d 0 R >> /XObject << %s >> >>", font, xobjects.String())})
+		p, err := openBytes(t, b.Bytes(), Options{}).Page(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	loose := func(p *Page) []string {
+		blocks, err := p.Blocks(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, b := range blocks {
+			if !b.tagged {
+				out = append(out, b.Text())
+			}
+		}
+		return out
+	}
+	mc := func(id, y int, text string) string {
+		return fmt.Sprintf("/P << /MCID %d >> BDC BT /F1 2 Tf 72 %d Td (%s) Tj ET EMC ", id, y, text)
+	}
+
+	// One form more than is looked up: its text is outside the tree.
+	p := build(maxFormScopes+1, func(int) int { return 1 }, func(i int) string { return mc(0, 3*i, fmt.Sprintf("form %d", i)) })
+	if got, want := loose(p), []string{fmt.Sprintf("form %d", maxFormScopes+1)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("past the last form looked up: %q outside the tree, want %q", got, want)
+	}
+	if n := len(p.content.formScopes); n != maxFormScopes {
+		t.Errorf("%d forms looked up, want %d", n, maxFormScopes)
+	}
+
+	// The first form takes all the owners there is room for but two, so the
+	// second has two of its three.
+	p = build(2, func(i int) int { return []int{maxPageMCIDs - 2, 3}[i-1] }, func(i int) string {
+		if i == 1 {
+			return mc(maxPageMCIDs-3, 700, "The first form has the last of its identifiers.")
+		}
+		return mc(1, 600, "The second has its second one.") + mc(2, 500, "cut off")
+	})
+	if got, want := loose(p), []string{"cut off"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("past the last owner looked up: %q outside the tree, want %q", got, want)
+	}
+	if n := len(p.content.formOwners); n != maxPageMCIDs {
+		t.Errorf("%d owners looked up, want %d", n, maxPageMCIDs)
+	}
+}
