@@ -169,7 +169,7 @@ go run github.com/gomcpgo/unpdf/cmd/unpdf images -out pictures report.pdf
   - Markdown built from these, with web links.
   - The outline with page numbers, link targets with their anchor text, comment annotations, and form fields with their values.
 - Tables:
-  - From the structure tree of a tagged PDF, with merged cells and header rows as tagged.
+  - From the structure tree of a tagged PDF, with merged cells and header rows as tagged. Where the tags leave out how many columns a cell covers, that is worked out from where its text stands over the columns, for a heading over a group of columns above all.
   - From ruling lines that form a grid, with merged cells. Rows that no rule separates, as in most statistical tables, are told apart by their lines of text, and row labels that stand outside the grid are taken in.
   - From text that lines up in columns over three or more rows, with no lines drawn. Cells of more than one line, currency signs set in a column of their own and labels that wrap are put back together.
   - Each with a confidence. Forms, charts, tables of contents and numbered lists, which can look like tables, score low. So does text that lines up among the curves and slanting lines of a diagram or a chart, or on a picture: the labels of a figure, not the cells of a table.

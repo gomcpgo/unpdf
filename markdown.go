@@ -645,7 +645,10 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 			kept := l.Words[:0:0]
 			for _, w := range l.Words {
 				k := tableAt(w.Box)
-				if k < 0 || b.Angle != 0 {
+				// Text at an angle inside a table found on the page is not
+				// in its cells; a cell that the tags name is, whichever way
+				// its text runs.
+				if k < 0 || (b.Angle != 0 && !(b.cell && tables[k].Method == TableFromStructure)) {
 					kept = append(kept, w)
 					continue
 				}

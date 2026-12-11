@@ -5,6 +5,22 @@ All notable changes to this package are recorded here. The format follows
 [semantic versioning](https://semver.org/). Until 1.0 the exported API may
 still change in a minor version; each such change is listed here.
 
+## [Unreleased]
+
+### Changed
+
+- Tables read from structure tags report the columns a cell covers where the
+  tags leave `ColSpan` out: a heading that stands over several columns, or
+  is centred on the columns its row leaves free, has its `ColSpan`, and
+  Markdown says it over each of those columns (#7).
+- A title tagged as a cell in the middle of a table's first row is text
+  above the table, not a row of it (#7).
+- A cell of a tagged table whose text is set sideways is part of the table.
+  It was left out, and Markdown gave its text beside the table (#7).
+- Where the last header row that the tags name holds the heading of a group
+  of columns, the rows under it that name those columns are header rows
+  too (#7).
+
 ## [0.1.0] - 2026-12-02
 
 The first tagged version. It needs Go 1.25 or later, and nothing outside the

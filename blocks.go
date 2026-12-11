@@ -86,6 +86,8 @@ type Block struct {
 	// tagged reports that the block is one the document's structure tree
 	// defines, and fixed that the tree also says what kind it is.
 	tagged, fixed bool
+	// cell reports that the tree makes the block a cell of a table.
+	cell bool
 }
 
 // Text returns the text of the block, one line of the page per line of
@@ -151,6 +153,7 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 				// A table cell is fixed too: its bold header is no heading.
 				out[i].Kind, out[i].Level, out[i].fixed = kind, g.level, true
 			}
+			out[i].cell = g.table != 0 && !p.looseCells[g.cell]
 		}
 		for j, l := range b.Lines {
 			line := Line{Box: Box(l.Box), RTL: l.RTL, compound: l.Compound, Words: make([]Word, len(l.Words))}

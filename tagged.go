@@ -460,7 +460,7 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 			continue
 		}
 		g := &p.tags.groups[b.Group-1]
-		if g.table == 0 || b.Angle != 0 {
+		if g.table == 0 {
 			continue
 		}
 		t := parts[g.table]
@@ -531,7 +531,7 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 
 		table := Table{Method: TableFromStructure, Confidence: 0.95, Box: cells[0].box}
 		taken := map[[2]int]bool{}
-		elems := map[[2]int]int{} // the element of the cell placed at a row and column
+		var cellElems []int // the element of each cell of the table
 		row, col, last := -1, 0, int32(-1)
 		rowElem := 0
 		headers := true
@@ -570,7 +570,7 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 			}
 			table.Cells = append(table.Cells, TableCell{Row: row, Col: col, RowSpan: rowSpan, ColSpan: colSpan,
 				Box: c.box, Text: cleanCell(strings.Join(c.text, "\n"))})
-			elems[[2]int{row, col}] = g.cell
+			cellElems = append(cellElems, g.cell)
 			table.Rows, table.Cols = max(table.Rows, row+1), max(table.Cols, col+colSpan)
 			table.Box.X0, table.Box.Y0 = min(table.Box.X0, c.box.X0), min(table.Box.Y0, c.box.Y0)
 			table.Box.X1, table.Box.Y1 = max(table.Box.X1, c.box.X1), max(table.Box.Y1, c.box.Y1)
@@ -585,20 +585,50 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 			table.HeaderRows = 1
 		}
 		// A title and notes tagged as rows of the table are text around it.
-		// Their places are looked up before the cells are moved about.
-		for _, c := range trimRows(&table) {
+		// They are looked for twice: by the places the tags give, and
+		// again once the columns are settled, since a title that the tags
+		// put in the middle of its row is known for one only when it is
+		// seen to run the width of the table.
+		trim := func(rows func(*Table) []TableCell) {
+			places := make([][2]int, len(table.Cells))
+			for i, c := range table.Cells {
+				places[i] = [2]int{c.Row, c.Col}
+			}
+			cut := map[[2]int]bool{}
+			for _, c := range rows(&table) {
+				cut[[2]int{c.Row, c.Col}] = true
+			}
+			if len(cut) == 0 {
+				return
+			}
 			if p.looseCells == nil {
 				p.looseCells = map[int]bool{}
 			}
-			p.looseCells[elems[[2]int{c.Row, c.Col}]] = true
+			kept := cellElems[:0]
+			for i, place := range places {
+				if cut[place] {
+					p.looseCells[cellElems[i]] = true
+				} else {
+					kept = append(kept, cellElems[i])
+				}
+			}
+			cellElems = kept
 		}
+		trim(trimRows)
 		if !rtl {
 			settleColumns(&table)
+			trim(trimTitle)
 		}
-		if table.HeaderRows == 0 {
+		switch {
+		case table.HeaderRows == 0:
 			// The tags name no header row, or named only the title that
 			// was just taken off: the text of the rows may still show one.
 			table.HeaderRows = textHeader(&table)
+		case groupHeading(&table, table.HeaderRows-1):
+			// The last row the tags name holds the heading of a group of
+			// columns, so the names of those columns are under it, and
+			// the header goes on as far as the text shows.
+			table.HeaderRows = max(table.HeaderRows, textHeader(&table))
 		}
 		switch {
 		case table.Cols < 2:
@@ -618,6 +648,8 @@ func (p *Page) taggedTables(laid []layout.Block) []Table {
 // several rows, leaves the cells after it one column out. Where the table
 // has a row with a cell in every column, that row shows where the columns
 // are, and a row with fewer cells and no spans of its own is set by it.
+// The columns that each of its cells covers are worked out then too, and
+// reported as its ColSpan.
 func settleColumns(t *Table) {
 	rows := make([][]int, t.Rows) // the cells of each row, by index
 	spanned := make([]bool, t.Rows)
@@ -628,7 +660,6 @@ func settleColumns(t *Table) {
 		}
 	}
 	// Where each column's text lies, from the rows that fill every column.
-	type extent struct{ x0, x1 float64 }
 	columns := make([]extent, t.Cols)
 	guides := 0
 	for r, cells := range rows {
@@ -647,6 +678,12 @@ func settleColumns(t *Table) {
 	if guides == 0 || t.Cols < 2 {
 		return
 	}
+	// The rows above the first that fills every column: the headings.
+	header := 0
+	for header < t.Rows && (len(rows[header]) != t.Cols || spanned[header]) {
+		header++
+	}
+	var short []int // the rows that were set
 	for r, cells := range rows {
 		if len(cells) == 0 || len(cells) >= t.Cols || spanned[r] {
 			continue
@@ -682,8 +719,133 @@ func settleColumns(t *Table) {
 		for k, i := range cells {
 			t.Cells[i].Col = cols[k]
 		}
+		short = append(short, r)
+	}
+	// A cell of a short row that keeps clear of the text of the columns
+	// beside its own is in that column alone, and shows more of where the
+	// column lies: a heading centred over a column of figures set to the
+	// right.
+	for _, r := range short {
+		for _, i := range rows[r] {
+			c, box := t.Cells[i].Col, t.Cells[i].Box
+			if (c == 0 || box.X0 > columns[c-1].x1) && (c == t.Cols-1 || box.X1 < columns[c+1].x0) {
+				columns[c].x0, columns[c].x1 = math.Min(columns[c].x0, box.X0), math.Max(columns[c].x1, box.X1)
+			}
+		}
+	}
+	// Columns whose text runs into each other say nothing sure about what
+	// a cell covers.
+	for c := 1; c < t.Cols; c++ {
+		if columns[c].x0 <= columns[c-1].x1 {
+			return
+		}
+	}
+	for _, r := range short {
+		spread(t, rows[r], columns, r < header)
 	}
 }
+
+const (
+	// spanOverlap is how far, in points, the text of a cell must reach
+	// over the text of a column to stand over it. The text of one column
+	// cannot reach into the next at all; this allows for the slant of a
+	// letter.
+	spanOverlap = 2
+	// spanCentred is how near the middle of a run of columns the middle of
+	// a cell's text must be to be centred on the run, as a share of the
+	// run's width.
+	spanCentred = 0.03
+)
+
+// spread works out the columns that each cell of a short row covers, for a
+// row whose tags declare no span, and sets ColSpan. cells are the row's
+// cells from the left, already under their columns, and columns is where
+// each column's text lies. heading says that the row is one of the
+// table's headings.
+//
+// The text of a cell stays inside the cell, and the text of a column inside
+// the column. So a cell whose text stands over the text of two columns
+// covers both. A heading centred over a group of columns often stops short
+// of the first and the last of them; a heading that is known to be merged,
+// by standing over two columns or more, therefore covers the run of free
+// columns that its row leaves it, when its text is centred on that run.
+// That is for headings only: under them a line that runs across the
+// columns is a note or a label set from the left, and a long one is near
+// the middle of the table by its length alone.
+func spread(t *Table, cells []int, columns []extent, heading bool) {
+	// Where each column begins and ends: halfway between its text and
+	// its neighbour's, and at the table's edges where the text ends.
+	left := func(c int) float64 {
+		if c == 0 {
+			return columns[0].x0
+		}
+		return (columns[c-1].x1 + columns[c].x0) / 2
+	}
+	right := func(c int) float64 {
+		if c == len(columns)-1 {
+			return columns[c].x1
+		}
+		return (columns[c].x1 + columns[c+1].x0) / 2
+	}
+	over := func(box Box, c int) bool {
+		return math.Min(box.X1, columns[c].x1)-math.Max(box.X0, columns[c].x0) > spanOverlap
+	}
+	free := 0 // the first column the cells so far leave free
+	for k, i := range cells {
+		c := &t.Cells[i]
+		limit := len(columns) // the column of the next cell
+		if k+1 < len(cells) {
+			limit = t.Cells[cells[k+1]].Col
+		}
+		first, last := c.Col, c.Col
+		for last+1 < limit && over(c.Box, last+1) {
+			last++
+		}
+		if heading && last > first && (free < first || last < limit-1) {
+			// A merged heading. It covers all the columns its row leaves
+			// free when it is centred on them.
+			middle := (c.Box.X0 + c.Box.X1) / 2
+			x0, x1 := left(free), right(limit-1)
+			if math.Abs(middle-(x0+x1)/2) <= spanCentred*(x1-x0) {
+				first, last = free, limit-1
+			}
+		}
+		c.Col, c.ColSpan = first, last-first+1
+		free = last + 1
+	}
+}
+
+// groupHeading reports whether a row of a table holds the heading of a
+// group of columns: a cell that covers two columns or more, though not the
+// whole table, with two cells or more under it in the next row.
+func groupHeading(t *Table, row int) bool {
+	var over, under []*TableCell
+	for i := range t.Cells {
+		switch c := &t.Cells[i]; {
+		case c.Text == "":
+		case c.Row == row && c.ColSpan < t.Cols:
+			over = append(over, c)
+		case c.Row == row+1:
+			under = append(under, c)
+		}
+	}
+	for _, c := range over {
+		n := 0
+		for _, u := range under {
+			if u.Col >= c.Col && u.Col < c.Col+c.ColSpan {
+				n++
+			}
+		}
+		if n >= 2 {
+			return true
+		}
+	}
+	return false
+
+}
+
+// extent is where the text of a column lies across the page.
+type extent struct{ x0, x1 float64 }
 
 // maxTableSide caps the rows and columns of a table read from tags.
 const maxTableSide = 1000

@@ -313,7 +313,9 @@ func TestTaggedTitleRow(t *testing.T) {
 
 // taggedTable builds a one-page tagged document that holds one table. Each
 // cell is given as its tag and its text, "TH:Team", and a cell with nothing
-// in it as its tag alone.
+// in it as its tag alone. A cell stands at the left of its column, 130
+// points from the one before, unless the tag says where its text starts,
+// "TH@226:Team"; "TH^:Team" sets the text sideways, to read up the page.
 func taggedTable(t *testing.T, rows ...[]string) *Document {
 	t.Helper()
 	b := pdftest.New()
@@ -332,7 +334,15 @@ func taggedTable(t *testing.T, rows ...[]string) *Document {
 			if text != "" {
 				k = fmt.Sprint(len(marked))
 				text = strings.NewReplacer("(", `\(`, ")", `\)`).Replace(text)
-				content = append(content, fmt.Sprintf("/%s << /MCID %d >> BDC BT /F1 10 Tf %d %d Td (%s) Tj ET EMC", tag, len(marked), 72+130*c, 700-15*r, text))
+				x, place := float64(72+130*c), "%.2f %d Td"
+				if name, at, ok := strings.Cut(tag, "@"); ok {
+					tag = name
+					fmt.Sscan(at, &x)
+				}
+				if name, ok := strings.CutSuffix(tag, "^"); ok {
+					tag, place = name, "0 1 -1 0 %.2f %d Tm"
+				}
+				content = append(content, fmt.Sprintf("/%s << /MCID %d >> BDC BT /F1 10 Tf "+place+" (%s) Tj ET EMC", tag, len(marked), x, 700-15*r, text))
 				marked = append(marked, fmt.Sprintf("%d 0 R", elem))
 			}
 			b.Set(elem, fmt.Sprintf("<< /Type /StructElem /S /%s /P %d 0 R /K [%s] >>", tag, tr, k))
@@ -381,5 +391,251 @@ func TestTaggedHeaderRowsFromTheText(t *testing.T) {
 		if tb := tables[0]; tb.Method != TableFromStructure || tb.HeaderRows != tc.want || !reflect.DeepEqual(tb.Grid()[0], tc.grid) {
 			t.Errorf("%s: %s, %d header rows, want %d; first row %q", tc.name, tb.Method, tb.HeaderRows, tc.want, tb.Grid()[0])
 		}
+	}
+}
+
+// spanTable is a table of five columns of figures, each 30 points wide and
+// 100 from the next, whose rows fill every column but for the rows given:
+// each of those is a short row, its cells as the tags place them.
+func spanTable(rows int, short map[int][]TableCell) Table {
+	tb := Table{Rows: rows, Cols: 5}
+	for r := 0; r < rows; r++ {
+		y := float64(100 + 15*r)
+		if cells, ok := short[r]; ok {
+			for _, c := range cells {
+				c.Row, c.RowSpan, c.ColSpan = r, 1, 1
+				c.Box.Y0, c.Box.Y1 = y, y+10
+				tb.Cells = append(tb.Cells, c)
+			}
+			continue
+		}
+		for c := 0; c < 5; c++ {
+			x := float64(72 + 100*c)
+			tb.Cells = append(tb.Cells, TableCell{Row: r, Col: c, RowSpan: 1, ColSpan: 1, Box: Box{x, y, x + 30, y + 10}, Text: "1,204"})
+		}
+	}
+	return tb
+}
+
+func TestSpansTheTagsLeaveOut(t *testing.T) {
+	at := func(col int, x0, x1 float64, text string) TableCell {
+		return TableCell{Col: col, Box: Box{X0: x0, X1: x1}, Text: text}
+	}
+	stub := at(0, 72, 102, "Unit")
+	type place struct{ col, span int }
+	for _, tc := range []struct {
+		name  string
+		rows  int
+		short map[int][]TableCell
+		row   int // the row looked at
+		want  []place
+	}{
+		// The text of a cell stays in the cell: over two columns, it
+		// covers both.
+		{"over two columns", 4, map[int][]TableCell{0: {stub, at(1, 180, 300, "Both halves")}}, 0, []place{{0, 1}, {1, 2}}},
+		// Up to two points over the next column is the slant of a letter.
+		{"touching the next column", 4, map[int][]TableCell{0: {stub, at(1, 180, 273.5, "First half")}}, 0, []place{{0, 1}, {1, 1}}},
+		// A heading centred over four columns that stops short of the
+		// first and the last of them. The tags put it second in its row.
+		{"centred on the columns left free", 4, map[int][]TableCell{0: {stub, at(1, 227, 412, "Multiply by the factor")}}, 0, []place{{0, 1}, {1, 4}}},
+		// Off the middle of that run, it covers what it stands over.
+		{"off centre", 4, map[int][]TableCell{0: {stub, at(1, 260, 445, "Multiply by the factor")}}, 0, []place{{0, 1}, {2, 2}}},
+		// Under the headings, a line across the columns is set from the
+		// left, and being near the middle says nothing.
+		{"centred, but a row of the body", 5, map[int][]TableCell{2: {stub, at(1, 227, 412, "of which, in the second half")}}, 2, []place{{0, 1}, {2, 2}}},
+		// A heading that stands over one column is not merged, wherever
+		// it is centred.
+		{"over one column", 4, map[int][]TableCell{0: {at(0, 277, 297, "Mid")}}, 0, []place{{2, 1}}},
+		// A title in the middle of its row, as the tags of some documents
+		// have it: centred on the whole table.
+		{"a title", 4, map[int][]TableCell{0: {at(4, 190, 384, "Checks by month, 2021")}}, 0, []place{{0, 5}}},
+		// The columns a heading may cover end where the next cell of its
+		// row stands: centred on the four, it still has only two.
+		{"centred on a run that another cell stands in", 4, map[int][]TableCell{0: {stub, at(1, 227, 412, "Multiply by the factor"), at(2, 472, 502, "Notes")}}, 0, []place{{0, 1}, {2, 2}, {4, 1}}},
+		// Two headings side by side each keep to their own columns.
+		{"two groups", 4, map[int][]TableCell{0: {at(0, 180, 300, "First year"), at(1, 380, 500, "Second year")}}, 0, []place{{1, 2}, {3, 2}}},
+	} {
+		tb := spanTable(tc.rows, tc.short)
+		settleColumns(&tb)
+		var got []place
+		for _, c := range tb.Cells {
+			if c.Row == tc.row {
+				got = append(got, place{c.Col, c.ColSpan})
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: columns and spans %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// Columns whose text runs into each other show nothing sure: the cell
+	// is set under a column as before, and no span is claimed.
+	tb := spanTable(4, map[int][]TableCell{0: {stub, at(1, 180, 300, "Both halves")}})
+	for i := range tb.Cells {
+		if c := &tb.Cells[i]; c.Row == 2 && c.Col == 1 {
+			c.Box.X1 = 280 // into the third column, which starts at 272
+		}
+	}
+	settleColumns(&tb)
+	if c := tb.Cells[1]; c.Col != 1 || c.ColSpan != 1 {
+		t.Errorf("columns that overlap: column %d, span %d", c.Col, c.ColSpan)
+	}
+
+	// One row of figures, set to the right, shows little of where its
+	// columns lie. The headings over each of them, centred, show the
+	// rest, and the heading of the group is then seen to cover all three.
+	one := Table{Rows: 3, Cols: 4}
+	add := func(row, col int, x0, x1 float64, text string) {
+		y := float64(100 + 20*row)
+		one.Cells = append(one.Cells, TableCell{Row: row, Col: col, RowSpan: 1, ColSpan: 1, Box: Box{x0, y, x1, y + 10}, Text: text})
+	}
+	add(0, 0, 101, 135, "Unit")
+	add(0, 1, 226, 477, "Multiply by the factor under the unit:")
+	add(1, 1, 207, 235, "Inches")
+	add(1, 2, 313, 363, "Millimeters")
+	add(1, 3, 441, 496, "Micrometers")
+	add(2, 0, 79, 157, "1 mil =")
+	add(2, 1, 251, 274, "0.001")
+	add(2, 2, 361, 391, "0.025 4")
+	add(2, 3, 517, 535, "25.4")
+	settleColumns(&one)
+	if c := one.Cells[1]; c.Col != 1 || c.ColSpan != 3 {
+		t.Errorf("one row of figures: the group's heading is at column %d with span %d, want 1 and 3", c.Col, c.ColSpan)
+	}
+	if !groupHeading(&one, 0) || groupHeading(&one, 1) {
+		t.Errorf("group heading: row 0 %v, row 1 %v", groupHeading(&one, 0), groupHeading(&one, 1))
+	}
+	// A heading across the whole table heads no group of columns, and nor
+	// does one with a single cell under it.
+	whole := Table{Rows: 2, Cols: 2, Cells: []TableCell{{Row: 0, Col: 0, RowSpan: 1, ColSpan: 2, Text: "All"},
+		{Row: 1, Col: 0, RowSpan: 1, ColSpan: 1, Text: "a"}, {Row: 1, Col: 1, RowSpan: 1, ColSpan: 1, Text: "b"}}}
+	lone := Table{Rows: 2, Cols: 3, Cells: []TableCell{{Row: 0, Col: 1, RowSpan: 1, ColSpan: 2, Text: "Both"},
+		{Row: 1, Col: 0, RowSpan: 1, ColSpan: 1, Text: "a"}, {Row: 1, Col: 1, RowSpan: 1, ColSpan: 1, Text: "b"}}}
+	if groupHeading(&whole, 0) || groupHeading(&lone, 0) {
+		t.Errorf("group heading: across the table %v, over one cell %v", groupHeading(&whole, 0), groupHeading(&lone, 0))
+	}
+}
+
+func TestTrimTitle(t *testing.T) {
+	cell := func(row, col, span int, text string) TableCell {
+		return TableCell{Row: row, Col: col, RowSpan: 1, ColSpan: span, Text: text, Box: Box{float64(col), float64(row), float64(col + span), float64(row + 1)}}
+	}
+	// A title across the table goes; a note across it at the foot stays,
+	// and so does a last row of one cell, which is as likely the rest of
+	// the row above.
+	tb := Table{Rows: 5, Cols: 2, HeaderRows: 2, Cells: []TableCell{
+		cell(0, 0, 2, "Title"), cell(1, 0, 1, "a"), cell(1, 1, 1, "b"), cell(2, 0, 1, "c"), cell(2, 1, 1, "d"),
+		cell(3, 0, 1, "= 1 mile"), cell(4, 0, 2, "Note"),
+	}}
+	if cut := trimTitle(&tb); len(cut) != 1 || cut[0].Text != "Title" || tb.Rows != 4 || tb.HeaderRows != 1 {
+		t.Errorf("cut %d cells, %d rows left, %d header rows", len(cut), tb.Rows, tb.HeaderRows)
+	}
+	// A first row of one cell that is not known to run across the table
+	// is left to trimRows.
+	one := Table{Rows: 3, Cols: 2, Cells: []TableCell{cell(0, 0, 1, "Title?"), cell(1, 0, 1, "a"), cell(1, 1, 1, "b"), cell(2, 0, 1, "c"), cell(2, 1, 1, "d")}}
+	if cut := trimTitle(&one); cut != nil || one.Rows != 3 {
+		t.Errorf("a cell of one column was cut as a title: %d rows left", one.Rows)
+	}
+}
+
+// textWidth returns the width of text as taggedTable sets it.
+func textWidth(t *testing.T, text string) float64 {
+	t.Helper()
+	p, _ := taggedTable(t, []string{"TD:" + text, "TD:b"}, []string{"TD:c", "TD:d"}).Page(ctx, 1)
+	tables, err := p.Tables(ctx)
+	if err != nil || len(tables) != 1 || len(tables[0].Cells) == 0 {
+		t.Fatalf("measuring %q: %+v, %v", text, tables, err)
+	}
+	return tables[0].Cells[0].Box.X1 - tables[0].Cells[0].Box.X0
+}
+
+func TestTaggedSpansAndTitle(t *testing.T) {
+	// The heading of a group of columns, with no ColSpan in its tags, and
+	// only the top row tagged as a header. The heading stands over both
+	// columns, so it covers both, the row under it names them, and
+	// Markdown says the heading over each.
+	doc := taggedTable(t, []string{"TH:Region", "TH:Sales in both halves of the year"},
+		[]string{"TD", "TD:First half", "TD:Second half"},
+		[]string{"TD:North", "TD:1,204", "TD:1,318"}, []string{"TD:South", "TD:982", "TD:1,045"})
+	p, _ := doc.Page(ctx, 1)
+	tables, err := p.Tables(ctx)
+	if err != nil || len(tables) != 1 {
+		t.Fatalf("tables = %+v, %v", tables, err)
+	}
+	tb := tables[0]
+	if c := tb.Cells[1]; c.Text != "Sales in both halves of the year" || c.Col != 1 || c.ColSpan != 2 || tb.HeaderRows != 2 {
+		t.Errorf("heading %q at column %d, span %d; %d header rows", c.Text, c.Col, c.ColSpan, tb.HeaderRows)
+	}
+	want := "| Region | Sales in both halves of the year / First half | Sales in both halves of the year / Second half |\n"
+	if md := tb.Markdown(); !strings.HasPrefix(md, want) {
+		t.Errorf("Markdown:\n%s", md)
+	}
+
+	// With figures straight under the heading of the group, the header is
+	// the one row the tags name.
+	p, _ = taggedTable(t, []string{"TH:Region", "TH:Sales in both halves of the year"},
+		[]string{"TD:North", "TD:1,204", "TD:1,318"}, []string{"TD:South", "TD:982", "TD:1,045"}).Page(ctx, 1)
+	if tables, _ = p.Tables(ctx); len(tables) != 1 || tables[0].HeaderRows != 1 || tables[0].Cells[1].ColSpan != 2 {
+		t.Errorf("figures under the heading of a group: %+v", tables)
+	}
+
+	// A last row of one cell, the rest of the row above it, that stands
+	// under the first column though the tags put it in the second. It is
+	// a row of the table, not a note under it.
+	p, _ = taggedTable(t, []string{"TD:12 inches (in)", "TD:= 1 foot (ft)"}, []string{"TD:1 852 meters (m)", "TD:= 6 076 feet"},
+		[]string{"TD", "TD@100:= 1 nautical mile"}).Page(ctx, 1)
+	if tables, _ = p.Tables(ctx); len(tables) != 1 || tables[0].Rows != 3 {
+		t.Errorf("a last row of one cell: %+v", tables)
+	}
+
+	// A title tagged as the last cell of the first row, after empty
+	// cells, and set over the middle of the table. It is text above the
+	// table, and the row under it is the header.
+	title := "Checks by month and region, 2021"
+	width := 3*130 + textWidth(t, "1,270") // of the table
+	x := 72 + (width-textWidth(t, title))/2
+	doc = taggedTable(t, []string{"TD", "TD", "TD", fmt.Sprintf("TD@%.2f:%s", x, title)},
+		[]string{"TD:Region", "TD:Jan", "TD:Feb", "TD:Mar"},
+		[]string{"TD:North", "TD:1,204", "TD:1,318", "TD:1,270"}, []string{"TD:South", "TD:982", "TD:1,045", "TD:1,270"})
+	p, _ = doc.Page(ctx, 1)
+	tables, err = p.Tables(ctx)
+	if err != nil || len(tables) != 1 {
+		t.Fatalf("tables = %+v, %v", tables, err)
+	}
+	if tb := tables[0]; tb.Rows != 3 || tb.HeaderRows != 1 || !reflect.DeepEqual(tb.Grid()[0], []string{"Region", "Jan", "Feb", "Mar"}) {
+		t.Errorf("%d rows, %d header rows, first row %q", tb.Rows, tb.HeaderRows, tb.Grid()[0])
+	}
+	md, _ := doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
+	if !strings.Contains(md, title+"\n\n| Region | Jan | Feb | Mar |\n") {
+		t.Errorf("Markdown:\n%s", md)
+	}
+	// Set off the middle of the table, the same cell is a heading over
+	// the two columns it stands on, and stays in the table.
+	doc = taggedTable(t, []string{"TD", "TD", "TD", "TD@224:" + title},
+		[]string{"TD:Region", "TD:Jan", "TD:Feb", "TD:Mar"},
+		[]string{"TD:North", "TD:1,204", "TD:1,318", "TD:1,270"}, []string{"TD:South", "TD:982", "TD:1,045", "TD:1,270"})
+	p, _ = doc.Page(ctx, 1)
+	if tables, _ = p.Tables(ctx); len(tables) != 1 || tables[0].Rows != 4 || tables[0].Cells[0].Col != 1 || tables[0].Cells[0].ColSpan != 2 {
+		t.Errorf("a heading off the middle: %+v", tables)
+	}
+}
+
+func TestTaggedCellSetSideways(t *testing.T) {
+	// The heading of the first column reads up the page. It is a cell of
+	// the table all the same, and Markdown does not say it a second time
+	// beside the table.
+	doc := taggedTable(t, []string{"TH^:Unit", "TH:Inches", "TH:Millimeters"},
+		[]string{"TD:1 mil =", "TD:0.001", "TD:0.025 4"}, []string{"TD:1 rod =", "TD:198", "TD:5 029.2"})
+	p, _ := doc.Page(ctx, 1)
+	tables, err := p.Tables(ctx)
+	if err != nil || len(tables) != 1 {
+		t.Fatalf("tables = %+v, %v", tables, err)
+	}
+	if got, want := tables[0].Grid()[0], []string{"Unit", "Inches", "Millimeters"}; !reflect.DeepEqual(got, want) || tables[0].HeaderRows != 1 {
+		t.Errorf("first row %q, %d header rows", got, tables[0].HeaderRows)
+	}
+	md, _ := doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
+	if !strings.Contains(md, "| Unit | Inches | Millimeters |\n") || strings.Count(md, "Unit") != 1 {
+		t.Errorf("Markdown:\n%s", md)
 	}
 }
