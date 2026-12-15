@@ -66,6 +66,9 @@ still change in a minor version; each such change is listed here.
 
 ### Fixed
 
+- An arrow in text set sideways or upside down points the way it points on the
+  page: "←" in a line that runs up the page is "↓". Letters are read in the
+  text's own direction, but an arrow is a direction (#64).
 - On the first page of a document without tags, the lines of a title page
   set large or bold, such as the names of the authors, their affiliations
   and a date, are no longer headings: a centred heading found by its looks,

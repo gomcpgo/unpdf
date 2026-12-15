@@ -843,3 +843,32 @@ func TestWordStyle(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnArrows(t *testing.T) {
+	for _, tc := range []struct {
+		in    string
+		angle int
+		want  string
+	}{
+		{"Starting Unit ←", 270, "Starting Unit ↓"}, // a line that runs up the page
+		{"a ← b → c ↑ ↓", 90, "a ↑ b ↓ c → ←"},      // one that runs down
+		{"⇐ ▶ ↔", 180, "⇒ ◀ ↔"},
+		{"↦→", 180, "↤←"},
+		{"↔ ↕", 90, "↕ ↔"},
+		{"← unchanged", 0, "← unchanged"},
+		{"← slanting", 45, "← slanting"},
+		{"no arrows", 270, "no arrows"},
+	} {
+		if got := turnArrows(tc.in, tc.angle); got != tc.want {
+			t.Errorf("turnArrows(%q, %d) = %q, want %q", tc.in, tc.angle, got, tc.want)
+		}
+	}
+	// In a layout: a word set to run up the page.
+	var g []Glyph
+	for i, r := range "Unit ←" {
+		g = append(g, Glyph{Text: string(r), X: 100, Y: 200 - float64(i)*5, UX: 0, UY: -1, Advance: 5, Size: 10, Font: "Body"})
+	}
+	if got := texts(Analyze(g)); len(got) != 1 || got[0] != "Unit ↓" {
+		t.Errorf("sideways line: %q", got)
+	}
+}

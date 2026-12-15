@@ -724,7 +724,11 @@ func (f frame) buildWords(glyphs []Glyph) ([]*word, []spaceMark) {
 		// The parts of the current word are the tail of the arena. The
 		// capacity is clipped so that a later append to this word, when
 		// words are merged, copies instead of running into its neighbour.
-		arena = append(arena, part{g.Text, x, x + adv, g.Bold, g.Italic})
+		text := g.Text
+		if f.angle != 0 {
+			text = turnArrows(text, f.angle)
+		}
+		arena = append(arena, part{text, x, x + adv, g.Bold, g.Italic})
 		cur.parts = arena[curStart:len(arena):len(arena)]
 		cur.x0, cur.x1 = math.Min(cur.x0, x), math.Max(cur.x1, x+adv)
 		cur.top, cur.bottom = math.Min(cur.top, y-ascent*g.Size), math.Max(cur.bottom, y+descent*g.Size)
@@ -1674,4 +1678,35 @@ func Text(blocks []Block) string {
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// arrows lists arrows in the order of a quarter turn clockwise: left, up,
+// right, down.
+var arrows = [][4]rune{
+	{'←', '↑', '→', '↓'},
+	{'⇐', '⇑', '⇒', '⇓'},
+	{'◀', '▲', '▶', '▼'},
+	{'↤', '↥', '↦', '↧'},
+	{'↔', '↕', '↔', '↕'},
+}
+
+// turnArrows turns the arrows in the text of a glyph set at angle, clockwise
+// from upright, to point the way they point on the page. The letters of
+// sideways text are read in their own direction, but an arrow is a
+// direction: "←" in a line that runs up the page points down, "↓".
+func turnArrows(s string, angle int) string {
+	if angle%90 != 0 || !strings.ContainsAny(s, "←↑→↓⇐⇑⇒⇓◀▲▶▼↤↥↦↧↔↕") {
+		return s
+	}
+	steps := (angle / 90) % 4
+	return strings.Map(func(r rune) rune {
+		for _, a := range arrows {
+			for i, c := range a {
+				if c == r {
+					return a[(i+steps)%4]
+				}
+			}
+		}
+		return r
+	}, s)
 }
