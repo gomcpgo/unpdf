@@ -805,6 +805,11 @@ func renderBlock(b *Block, web []Link, emphasis bool) string {
 			lines[j+1] = next[1:]
 		}
 	}
+	for _, l := range lines {
+		if len(l) > 0 {
+			l[len(l)-1].text = layout.SoftHyphen(l[len(l)-1].text)
+		}
+	}
 
 	switch {
 	case b.Kind == Heading:

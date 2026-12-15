@@ -38,6 +38,13 @@ still change in a minor version; each such change is listed here.
   tab or by its font, is a bullet: Word sets the items of a second level
   with an "o" in Courier New. Untagged, those items ran into the line of their
   parent; tagged, they kept the "o" in their text (#67).
+- In a tagged document, the `/ActualText` of a structure element replaces the
+  text of everything the element owns, as it did for marked content in the
+  page: the first glyph carries the text and the others none. Some programs
+  mark the hyphen at the end of a broken line this way as a soft hyphen,
+  which says for certain that the word goes on. Text that could not be told
+  (U+FFFD), text that is only a line break, and the `/ActualText` of a
+  figure, which is its description, are left alone (#65).
 
 ### Changed
 
@@ -66,6 +73,11 @@ still change in a minor version; each such change is listed here.
 
 ### Fixed
 
+- A soft hyphen at the end of a line joins the word to the next line only
+  where the next line goes on as a word does, with a lower-case letter or a
+  capital after a capital. Where it does not, the next line in reading order
+  is not where the word went on, and the hyphen is printed as "-". It was
+  dropped and the two lines run together (#65).
 - An arrow in text set sideways or upside down points the way it points on the
   page: "←" in a line that runs up the page is "↓". Letters are read in the
   text's own direction, but an arrow is a direction (#64).

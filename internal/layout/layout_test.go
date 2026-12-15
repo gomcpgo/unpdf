@@ -174,7 +174,12 @@ func TestHyphenation(t *testing.T) {
 	}{
 		{[]string{"an exam-", "ple of it"}, "an example\nof it"},
 		{[]string{"word-", "break"}, "wordbreak"},
-		{[]string{"soft­", "Hyphen"}, "softHyphen"},
+		{[]string{"soft\u00ad", "ware"}, "software"},
+		{[]string{"SOFT\u00ad", "WARE"}, "SOFTWARE"},
+		// A soft hyphen with no word going on after it: the next line in
+		// reading order is another, and the hyphen is printed.
+		{[]string{"Recom\u00ad", "All returns"}, "Recom-\nAll returns"},
+		{[]string{"Per\u00ad", "24 3-8"}, "Per-\n24 3-8"},
 		{[]string{"the X-", "ray"}, "the X-\nray"},         // a capital before the hyphen
 		{[]string{"in 2020-", "2021"}, "in 2020-\n2021"},   // a range
 		{[]string{"pre-", "Columbian"}, "pre-\nColumbian"}, // a capital after it

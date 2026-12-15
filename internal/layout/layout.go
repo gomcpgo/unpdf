@@ -1611,6 +1611,8 @@ func JoinLines(lines [][]string, rtl, compound []bool) string {
 	out := make([]string, 0, len(lines))
 	for _, words := range lines {
 		if len(words) > 0 {
+			// A soft hyphen that no word goes on from is printed as a hyphen.
+			words[len(words)-1] = softHyphen(words[len(words)-1])
 			out = append(out, strings.Join(words, " "))
 		}
 	}
@@ -1637,9 +1639,12 @@ func Join(last, next string, compound bool) (string, bool) {
 // hyphenation and continues with next, the first word of the following
 // line. It returns the word without its hyphen.
 //
-// The test is conservative. A soft hyphen always marks a split. An ordinary
-// hyphen does only when lower-case letters stand on both sides of the line
-// break: that leaves out compounds with capitals, numbers, ranges and
+// The test is conservative. A soft hyphen marks a split where the next line
+// goes on as the rest of a word does, with a lower-case letter, or with a
+// capital after a capital: where it does not, the next line in reading
+// order is not the one the word went on to, as in the cells of a table. An
+// ordinary hyphen marks a split only when lower-case letters stand on both
+// sides of the line break: that leaves out compounds with capitals, numbers, ranges and
 // dashes. A compound of two lower-case words broken at its hyphen, "well-"
 // "known", passes the test too. Nothing in the two words tells it from a
 // word broken for the line; the other words of the document may, and
@@ -1651,10 +1656,7 @@ func Hyphenated(last, next string) (string, bool) {
 	}
 	h := r[len(r)-1]
 	stem := string(r[:len(r)-1])
-	if h == 0x00AD {
-		return stem, true
-	}
-	if h != '-' && h != 0x2010 {
+	if h != 0x00AD && h != '-' && h != 0x2010 {
 		return "", false
 	}
 	before := r[len(r)-2]
@@ -1662,6 +1664,12 @@ func Hyphenated(last, next string) (string, bool) {
 		return "", false
 	}
 	after := []rune(next)[0]
+	if h == 0x00AD {
+		if unicode.IsLower(after) || (unicode.IsUpper(after) && unicode.IsUpper(before)) {
+			return stem, true
+		}
+		return "", false
+	}
 	if unicode.IsLower(before) && unicode.IsLower(after) {
 		return stem, true
 	}
@@ -1710,3 +1718,15 @@ func turnArrows(s string, angle int) string {
 		return r
 	}, s)
 }
+
+// softHyphen writes a soft hyphen at the end of a word as the hyphen that
+// the page prints for it, for a word that does not go on on the next line.
+func softHyphen(word string) string {
+	if s, ok := strings.CutSuffix(word, "­"); ok && s != "" {
+		return s + "-"
+	}
+	return word
+}
+
+// SoftHyphen is softHyphen, for the renderers of other packages.
+func SoftHyphen(word string) string { return softHyphen(word) }

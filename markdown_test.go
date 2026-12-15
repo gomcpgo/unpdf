@@ -293,3 +293,27 @@ func TestEmphasise(t *testing.T) {
 		}
 	}
 }
+
+func TestSoftHyphenInMarkdown(t *testing.T) {
+	line := func(y float64, words ...string) Line {
+		l := Line{Box: Box{72, y, 300, y + 10}}
+		for i, w := range words {
+			x := 72 + 60*float64(i)
+			l.Words = append(l.Words, Word{Text: w, Size: 10, Box: Box{x, y, x + 50, y + 10}})
+		}
+		return l
+	}
+	for _, tc := range []struct {
+		lines [2][]string
+		want  string
+	}{
+		{[2][]string{{"an", "exam\u00ad"}, {"ple", "here"}}, "an example\nhere"},
+		// The next line is not where the word went on: the hyphen is printed.
+		{[2][]string{{"the", "Recom\u00ad"}, {"All", "returns"}}, "the Recom-\nAll returns"},
+	} {
+		b := &Block{Lines: []Line{line(100, tc.lines[0]...), line(112, tc.lines[1]...)}, Box: Box{72, 100, 300, 122}}
+		if got := renderBlock(b, nil, true); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+}

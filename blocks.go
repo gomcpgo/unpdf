@@ -242,6 +242,7 @@ func (p *Page) layout(ctx context.Context, furniture bool) ([]layout.Block, erro
 			return nil, publicErr(err)
 		}
 		tags := p.readTags(ctx, pc)
+		tags.replaceText(pc.glyphs)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
