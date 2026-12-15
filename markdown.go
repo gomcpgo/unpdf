@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/gomcpgo/unpdf/internal/layout"
 )
@@ -30,6 +31,10 @@ type MarkdownOptions struct {
 	// "<!-- page 3 -->". The markers let a reader of the output cite the
 	// page a passage came from.
 	OmitPageMarkers bool
+	// OmitEmphasis leaves out bold and italic. By default a run of words
+	// set in bold or italic where the rest of its paragraph or list item is
+	// not is written as **bold** or *italic*.
+	OmitEmphasis bool
 	// MaxBytes stops the conversion once the output has reached about this
 	// many bytes, so that a huge document cannot produce a huge result. The
 	// output then ends with a comment that says where it stopped. Zero
@@ -55,12 +60,18 @@ func (o MarkdownOptions) tableConfidence() float64 {
 }
 
 // Markdown converts the document to Markdown: headings, paragraphs with
-// their lines joined, list items, tables and links.
+// their lines joined, list items, tables, links, and bold and italic.
+//
+// Bold and italic come from the fonts of the words. A run of words is
+// emphasised where it differs from the rest of its paragraph or list item;
+// a paragraph set in bold or italic throughout gets no emphasis, and nor
+// do headings and the cells of tables.
 //
 // A tagged page gives its own headings, lists and tables. Elsewhere the
 // structure is inferred from the layout: a heading is a short block set
-// larger or bolder than the body text, or one that matches an entry of the
-// document outline, and its level follows its size. A table is shown as a
+// larger or bolder than the body text, a line that starts with a section
+// number such as "2.1", or one that matches an entry of the document
+// outline, and its level follows its size or the depth of its number. A table is shown as a
 // table when Page.Tables finds it with a confidence of at least
 // MinTableConfidence, DefaultTableConfidence unless set, and as lines of
 // text otherwise. Its header rows, or its first row where they are not
@@ -198,6 +209,12 @@ func parsePages(spec string) (func(int) bool, error) {
 type token struct {
 	text string
 	link int // index into the page's links, or -1
+	// bold and italic say that the word is to be emphasised: it is set so
+	// where the rest of its block is not.
+	bold, italic bool
+	// lead and trail are the bytes at the start and the end of text set in
+	// another style, which stand outside the emphasis.
+	lead, trail int
 }
 
 // tableTail describes the table a page ends with, for the page after it.
@@ -633,7 +650,7 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 			figures = figures[1:]
 		}
 		if len(tables) == 0 {
-			write(renderBlock(b, web), b.Kind == ListItem)
+			write(renderBlock(b, web, !opts.OmitEmphasis), b.Kind == ListItem)
 			continue
 		}
 		// The words that are part of a table are left out here; the table
@@ -645,14 +662,14 @@ func (p *Page) markdown(ctx context.Context, opts MarkdownOptions, carry *tableT
 				return
 			}
 			if whole && len(rest.Lines) == len(b.Lines) {
-				write(renderBlock(b, web), b.Kind == ListItem)
+				write(renderBlock(b, web, !opts.OmitEmphasis), b.Kind == ListItem)
 			} else {
 				rest.Box = rest.Lines[0].Box
 				for _, l := range rest.Lines[1:] {
 					rest.Box.X0, rest.Box.Y0 = math.Min(rest.Box.X0, l.Box.X0), math.Min(rest.Box.Y0, l.Box.Y0)
 					rest.Box.X1, rest.Box.Y1 = math.Max(rest.Box.X1, l.Box.X1), math.Max(rest.Box.Y1, l.Box.Y1)
 				}
-				write(renderBlock(&rest, web), rest.Kind == ListItem)
+				write(renderBlock(&rest, web, !opts.OmitEmphasis), rest.Kind == ListItem)
 			}
 			rest.Lines, rest.Kind, rest.Level, rest.Marker = nil, Paragraph, 0, ""
 		}
@@ -741,12 +758,32 @@ func figureLine(alt string) string {
 	return "![" + strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`).Replace(alt) + "]()"
 }
 
-// renderBlock writes one block as Markdown.
-func renderBlock(b *Block, web []Link) string {
+// renderBlock writes one block as Markdown. With emphasis set, words set in
+// bold or italic where most of the block is not are emphasised; a heading
+// gets none.
+func renderBlock(b *Block, web []Link, emphasis bool) string {
+	bold, italic := emphasis && b.Kind != Heading, emphasis && b.Kind != Heading
+	if bold {
+		// The block's own style is the one most of its text is set in.
+		chars, boldChars, italicChars := 0, 0, 0
+		for _, l := range b.Lines {
+			for _, w := range l.Words {
+				n := len(w.Text)
+				chars += n
+				if w.Bold {
+					boldChars += n
+				}
+				if w.Italic {
+					italicChars += n
+				}
+			}
+		}
+		bold, italic = boldChars*2 < chars, italicChars*2 < chars
+	}
 	lines := make([][]token, len(b.Lines))
 	for j, l := range b.Lines {
 		for _, w := range l.Words {
-			t := token{text: w.Text, link: -1}
+			t := token{text: w.Text, link: -1, bold: bold && w.Bold, italic: italic && w.Italic, lead: w.lead, trail: w.trail}
 			for k := range web {
 				if inside(w.Box, web[k].Box) {
 					t.link = k
@@ -764,7 +801,13 @@ func renderBlock(b *Block, web []Link) string {
 		}
 		if word, ok := layout.Join(cur[len(cur)-1].text, next[0].text, b.Lines[j].compound); ok {
 			cur[len(cur)-1].text = word
+			cur[len(cur)-1].trail = next[0].trail
 			lines[j+1] = next[1:]
+		}
+	}
+	for _, l := range lines {
+		if len(l) > 0 {
+			l[len(l)-1].text = layout.SoftHyphen(l[len(l)-1].text)
 		}
 	}
 
@@ -817,7 +860,8 @@ func isDigits(s string) bool {
 }
 
 // inline joins tokens with spaces, wrapping each run of tokens that share a
-// link in Markdown link syntax.
+// link in Markdown link syntax, and each run of emphasised tokens in
+// asterisks: **bold**, *italic*, ***both***.
 func inline(toks []token, links []Link) string {
 	var b strings.Builder
 	for i := 0; i < len(toks); {
@@ -828,14 +872,7 @@ func inline(toks []token, links []Link) string {
 		for j < len(toks) && toks[j].link == toks[i].link {
 			j++
 		}
-		if toks[i].link < 0 {
-			j = i + 1
-		}
-		var words []string
-		for _, t := range toks[i:j] {
-			words = append(words, t.text)
-		}
-		text := strings.Join(words, " ")
+		text := emphasise(toks[i:j])
 		if k := toks[i].link; k >= 0 {
 			text = strings.NewReplacer("[", "\\[", "]", "\\]").Replace(text)
 			uri := links[k].URI
@@ -846,6 +883,105 @@ func inline(toks []token, links []Link) string {
 		}
 		b.WriteString(text)
 		i = j
+	}
+	return b.String()
+}
+
+// emphasise joins tokens with spaces, escaping the characters Markdown
+// takes for emphasis and wrapping runs of bold tokens in ** and, inside
+// those, runs of italic tokens in *. The part of a word at the start or the
+// end of a run that is set in another style, such as the comma after a word
+// in italic, stands outside the asterisks, and so does punctuation next to
+// it, which Markdown needs for the asterisks to count: *interest*—Cases.
+func emphasise(toks []token) string {
+	var b strings.Builder
+	for n, t := range toks {
+		if n > 0 {
+			b.WriteByte(' ')
+		}
+		startsBold := t.bold && (n == 0 || !toks[n-1].bold)
+		endsBold := t.bold && (n+1 == len(toks) || !toks[n+1].bold)
+		// Italic runs are cut where bold starts or stops.
+		startsItalic := t.italic && (n == 0 || !toks[n-1].italic || toks[n-1].bold != t.bold)
+		endsItalic := t.italic && (n+1 == len(toks) || !toks[n+1].italic || toks[n+1].bold != t.bold)
+		var open, close string
+		if startsBold {
+			open = "**"
+		}
+		if startsItalic {
+			open += "*"
+		}
+		if endsItalic {
+			close = "*"
+		}
+		if endsBold {
+			close += "**"
+		}
+		pre, core, post := "", t.text, ""
+		if open != "" || close != "" {
+			pre, core, post = splitStyled(t)
+			if open == "" {
+				pre, core = "", pre+core
+			}
+			if close == "" {
+				core, post = core+post, ""
+			}
+		}
+		b.WriteString(escapeEmphasis(pre))
+		b.WriteString(open)
+		b.WriteString(escapeEmphasis(core))
+		b.WriteString(close)
+		b.WriteString(escapeEmphasis(post))
+	}
+	return b.String()
+}
+
+// splitStyled cuts a token into the part set in another style at its start,
+// the part in its own style, and the part in another style at its end. The
+// punctuation of the middle part next to either of the others goes with
+// them, so that asterisks round the middle part stand next to a letter.
+func splitStyled(t token) (pre, core, post string) {
+	if t.lead < 0 || t.trail < 0 || t.lead+t.trail >= len(t.text) {
+		return "", t.text, ""
+	}
+	pre, core, post = t.text[:t.lead], t.text[t.lead:len(t.text)-t.trail], t.text[len(t.text)-t.trail:]
+	if pre != "" {
+		i := strings.IndexFunc(core, func(r rune) bool { return !unicode.IsPunct(r) })
+		if i > 0 {
+			pre, core = pre+core[:i], core[i:]
+		}
+	}
+	if post != "" {
+		i := strings.LastIndexFunc(core, func(r rune) bool { return !unicode.IsPunct(r) })
+		if i >= 0 {
+			_, size := utf8.DecodeRuneInString(core[i:])
+			core, post = core[:i+size], core[i+size:]+post
+		}
+	}
+	return pre, core, post
+}
+
+// escapeEmphasis escapes the characters of a word that Markdown could take
+// for emphasis: every asterisk, and underscores at the start or end of the
+// word, where they could open or close it. An underscore inside a word, as
+// in snake_case, and a row of underscores on its own, a line to write on,
+// are left as they are.
+func escapeEmphasis(word string) string {
+	if !strings.ContainsAny(word, "*_") {
+		return word
+	}
+	lead := len(word) - len(strings.TrimLeft(word, "_"))
+	trail := len(word) - len(strings.TrimRight(word, "_"))
+	if lead == len(word) {
+		lead, trail = 0, 0 // nothing but underscores
+	}
+	var b strings.Builder
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		if c == '*' || (c == '_' && (i < lead || i >= len(word)-trail)) {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(c)
 	}
 	return b.String()
 }

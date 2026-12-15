@@ -41,6 +41,10 @@ var knownText = map[string][]difference{
 		got:  "0.75 kW 212.00 636.00 Includes mounting kit and terminal box",
 		why:  "text is read a line of the page at a time; the second line of the cell is below the figures",
 	}},
+	"generated/guide": {{
+		want: "Fruit Harvest (kg) Trees", got: "Harvest (kg) Fruit Trees",
+		why: "headings over two rows of the header stand halfway down them, below the heading over two columns, and text is read a line of the page at a time",
+	}},
 	"generated/hebrew": {{
 		want: "217 A (III),", got: "A (III) 217,",
 		why: "a number next to a Latin phrase in right-to-left text keeps its place on the page",
@@ -152,6 +156,23 @@ func TestKnownText(t *testing.T) {
 var headingRE = regexp.MustCompile(`(?s)<h([1-6])[^>]*>(.*?)</h[1-6]>`)
 var tagRE = regexp.MustCompile(`<[^>]+>`)
 
+// generatedFrom returns the documents generated from an HTML source:
+// generated/<name>.pdf, and generated/<name>-<producer>.pdf where the same
+// source was made into a PDF by another program as well.
+func generatedFrom(src string) []string {
+	base := strings.TrimSuffix(filepath.Base(src), ".html")
+	files, _ := filepath.Glob(filepath.Join("testdata", "generated", base+"-*.pdf"))
+	out := []string{"generated/" + base}
+	for _, f := range files {
+		out = append(out, strings.TrimSuffix(strings.TrimPrefix(filepath.ToSlash(f), "testdata/"), ".pdf"))
+	}
+	return out
+}
+
+// knownHeadings lists the known differences in the headings of the
+// Markdown, by file.
+var knownHeadings = map[string][]difference{}
+
 // TestKnownHeadings compares the headings of the Markdown of the documents
 // generated from HTML with the headings of their sources, text and level.
 func TestKnownHeadings(t *testing.T) {
@@ -161,30 +182,82 @@ func TestKnownHeadings(t *testing.T) {
 		t.Fatal("no HTML sources in testdata/src")
 	}
 	for _, src := range sources {
-		base := strings.TrimSuffix(filepath.Base(src), ".html")
-		t.Run(base, func(t *testing.T) {
-			data, err := os.ReadFile(src)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var want []string
-			for _, m := range headingRE.FindAllStringSubmatch(string(data), -1) {
-				level, _ := strconv.Atoi(m[1])
-				want = append(want, strings.Repeat("#", level)+" "+html.UnescapeString(tagRE.ReplaceAllString(m[2], "")))
-			}
-			doc := openTestdata(t, "generated/"+base+".pdf", "")
-			md, err := doc.Markdown(ctx, unpdf.MarkdownOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, line := range strings.Split(md, "\n") {
-				if strings.HasPrefix(line, "#") {
-					got = append(got, line)
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		for _, m := range headingRE.FindAllStringSubmatch(string(data), -1) {
+			level, _ := strconv.Atoi(m[1])
+			want = append(want, strings.Repeat("#", level)+" "+html.UnescapeString(tagRE.ReplaceAllString(m[2], "")))
+		}
+		for _, name := range generatedFrom(src) {
+			t.Run(filepath.Base(name), func(t *testing.T) {
+				doc := openTestdata(t, name+".pdf", "")
+				md, err := doc.Markdown(ctx, unpdf.MarkdownOptions{})
+				if err != nil {
+					t.Fatal(err)
 				}
+				var got []string
+				for _, line := range strings.Split(md, "\n") {
+					if strings.HasPrefix(line, "#") {
+						got = append(got, line)
+					}
+				}
+				expectKnown(t, name, strings.Join(want, "\n"), strings.Join(got, "\n"), knownHeadings[name])
+			})
+		}
+	}
+}
+
+var blockRE = regexp.MustCompile(`(?s)<(p|li)[^>]*>(.*?)</(?:p|li|ul|ol)>|<(?:p|li)[^>]*>(.*?)<(?:ul|ol)`)
+var emphasisRE = regexp.MustCompile(`(?s)<(b|strong|i|em)>(.*?)</(?:b|strong|i|em)>`)
+var markdownEmphasisRE = regexp.MustCompile(`(\*{1,3})([^*\s](?:[^*]*[^*\s])?)(\*{1,3})`)
+
+// TestKnownEmphasis compares the bold and italic of the Markdown of the
+// documents generated from HTML with the b, strong, i and em of their
+// paragraphs and list items. A paragraph that is bold or italic throughout
+// has no emphasis of its own.
+func TestKnownEmphasis(t *testing.T) {
+	ctx := context.Background()
+	sources, _ := filepath.Glob("testdata/src/*.html")
+	for _, src := range sources {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		for _, m := range blockRE.FindAllStringSubmatch(string(data), -1) {
+			block := strings.TrimSpace(m[2] + m[3])
+			for _, e := range emphasisRE.FindAllStringSubmatch(block, -1) {
+				if e[0] == block {
+					continue // the whole paragraph
+				}
+				mark := "*"
+				if e[1] == "b" || e[1] == "strong" {
+					mark = "**"
+				}
+				// b round i, or i round b: the match ends at the inner element.
+				if tagRE.FindStringIndex(e[2]) != nil {
+					mark = "***"
+				}
+				want = append(want, mark+strings.Join(strings.Fields(html.UnescapeString(tagRE.ReplaceAllString(e[2], ""))), " ")+mark)
 			}
-			expectKnown(t, base, strings.Join(want, "\n"), strings.Join(got, "\n"), nil)
-		})
+		}
+		for _, name := range generatedFrom(src) {
+			t.Run(filepath.Base(name), func(t *testing.T) {
+				doc := openTestdata(t, name+".pdf", "")
+				md, err := doc.Markdown(ctx, unpdf.MarkdownOptions{OmitPageMarkers: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, m := range markdownEmphasisRE.FindAllStringSubmatch(strings.ReplaceAll(md, `\*`, ""), -1) {
+					got = append(got, m[0])
+				}
+				expectKnown(t, name, strings.Join(want, "\n"), strings.Join(got, "\n"), nil)
+			})
+		}
 	}
 }
 
@@ -373,8 +446,8 @@ func TestEveryDocument(t *testing.T) {
 		found, _ := filepath.Glob(pattern)
 		files = append(files, found...)
 	}
-	if len(files) != 26 {
-		t.Fatalf("found %d documents, want 26", len(files))
+	if len(files) != 29 {
+		t.Fatalf("found %d documents, want 29", len(files))
 	}
 	for _, file := range files {
 		name := strings.TrimPrefix(filepath.ToSlash(file), "testdata/")

@@ -174,7 +174,12 @@ func TestHyphenation(t *testing.T) {
 	}{
 		{[]string{"an exam-", "ple of it"}, "an example\nof it"},
 		{[]string{"word-", "break"}, "wordbreak"},
-		{[]string{"soft­", "Hyphen"}, "softHyphen"},
+		{[]string{"soft\u00ad", "ware"}, "software"},
+		{[]string{"SOFT\u00ad", "WARE"}, "SOFTWARE"},
+		// A soft hyphen with no word going on after it: the next line in
+		// reading order is another, and the hyphen is printed.
+		{[]string{"Recom\u00ad", "All returns"}, "Recom-\nAll returns"},
+		{[]string{"Per\u00ad", "24 3-8"}, "Per-\n24 3-8"},
 		{[]string{"the X-", "ray"}, "the X-\nray"},         // a capital before the hyphen
 		{[]string{"in 2020-", "2021"}, "in 2020-\n2021"},   // a range
 		{[]string{"pre-", "Columbian"}, "pre-\nColumbian"}, // a capital after it
@@ -800,5 +805,75 @@ func TestAnalyzeTagged(t *testing.T) {
 	}
 	if got := AnalyzeTagged(nil); len(got) != 0 {
 		t.Errorf("empty: %v", got)
+	}
+}
+
+func TestWordStyle(t *testing.T) {
+	// styled sets the glyphs of s whose characters are marked with ^ in
+	// mask in italic, and those marked with * in bold.
+	styled := func(x, y float64, s, mask string) []Glyph {
+		g := run(x, y, 10, s)
+		m := []rune(mask)
+		for i := range g {
+			if i < len(m) {
+				g[i].Italic = m[i] == '^'
+				g[i].Bold = m[i] == '*'
+			}
+		}
+		return g
+	}
+	for _, tc := range []struct {
+		text, mask   string
+		bold, italic bool
+		lead, trail  int
+	}{
+		{"(Malus)", " ^^^^^ ", false, true, 1, 1},
+		{"Reinette,", "^^^^^^^^ ", false, true, 0, 1},
+		{"Note:", "**** ", true, false, 0, 1},
+		{"interest—Cases", "^^^^^^^^^      ", false, true, 0, 5},
+		{"plain", "     ", false, false, 0, 0},
+		{"all", "^^^", false, true, 0, 0},
+		// The style changes inside the word: it keeps that of its first
+		// glyph, with nothing outside.
+		{"aBcDe", "^ ^ ^", false, true, 0, 0},
+	} {
+		blocks := Analyze(styled(100, 100, tc.text, tc.mask))
+		if len(blocks) != 1 || len(blocks[0].Lines[0].Words) != 1 {
+			t.Fatalf("%q: %d blocks", tc.text, len(blocks))
+		}
+		w := blocks[0].Lines[0].Words[0]
+		if w.Bold != tc.bold || w.Italic != tc.italic || w.Lead != tc.lead || w.Trail != tc.trail {
+			t.Errorf("%q: bold %v italic %v lead %d trail %d, want %v %v %d %d",
+				tc.text, w.Bold, w.Italic, w.Lead, w.Trail, tc.bold, tc.italic, tc.lead, tc.trail)
+		}
+	}
+}
+
+func TestTurnArrows(t *testing.T) {
+	for _, tc := range []struct {
+		in    string
+		angle int
+		want  string
+	}{
+		{"Starting Unit ←", 270, "Starting Unit ↓"}, // a line that runs up the page
+		{"a ← b → c ↑ ↓", 90, "a ↑ b ↓ c → ←"},      // one that runs down
+		{"⇐ ▶ ↔", 180, "⇒ ◀ ↔"},
+		{"↦→", 180, "↤←"},
+		{"↔ ↕", 90, "↕ ↔"},
+		{"← unchanged", 0, "← unchanged"},
+		{"← slanting", 45, "← slanting"},
+		{"no arrows", 270, "no arrows"},
+	} {
+		if got := turnArrows(tc.in, tc.angle); got != tc.want {
+			t.Errorf("turnArrows(%q, %d) = %q, want %q", tc.in, tc.angle, got, tc.want)
+		}
+	}
+	// In a layout: a word set to run up the page.
+	var g []Glyph
+	for i, r := range "Unit ←" {
+		g = append(g, Glyph{Text: string(r), X: 100, Y: 200 - float64(i)*5, UX: 0, UY: -1, Advance: 5, Size: 10, Font: "Body"})
+	}
+	if got := texts(Analyze(g)); len(got) != 1 || got[0] != "Unit ↓" {
+		t.Errorf("sideways line: %q", got)
 	}
 }

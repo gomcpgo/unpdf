@@ -32,6 +32,10 @@ type Word struct {
 	Font         string
 	Size         float64
 	Bold, Italic bool
+
+	// lead and trail are the bytes of Text at its start and its end set in
+	// another style than Bold and Italic say.
+	lead, trail int
 }
 
 // Line is a row of words on one baseline, in reading order.
@@ -73,7 +77,8 @@ type Block struct {
 	// Kind says whether the block is a heading, a list item or a paragraph.
 	// A tagged document says so itself. Otherwise it is worked out from the
 	// layout: a heading is a short block set larger or bolder than the body
-	// text, a list item starts with a bullet or a number.
+	// text, or a line that starts with a section number, "2.1 Results"; a
+	// list item starts with a bullet or a number.
 	Kind BlockKind
 	// Level is the rank of a heading, 1 to 6 with 1 the largest, or the
 	// depth of a list item, 0 for the outermost.
@@ -88,6 +93,8 @@ type Block struct {
 	tagged, fixed bool
 	// cell reports that the tree makes the block a cell of a table.
 	cell bool
+	// looks reports a heading found by its size or weight alone.
+	looks bool
 	// path is the place in the tree of the element that the block is the
 	// content of.
 	path []int32
@@ -161,7 +168,7 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 		for j, l := range b.Lines {
 			line := Line{Box: Box(l.Box), RTL: l.RTL, compound: l.Compound, Words: make([]Word, len(l.Words))}
 			for k, w := range l.Words {
-				line.Words[k] = Word{Text: w.Text, Box: Box(w.Box), Font: w.Font, Size: w.Size, Bold: w.Bold, Italic: w.Italic}
+				line.Words[k] = Word{Text: w.Text, Box: Box(w.Box), Font: w.Font, Size: w.Size, Bold: w.Bold, Italic: w.Italic, lead: w.Lead, trail: w.Trail}
 			}
 			out[i].Lines[j] = line
 		}
@@ -174,12 +181,16 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 		// The marker of a list item the document tags: its first word, if
 		// that is a bullet or a number.
 		if b := &out[i]; b.fixed && b.Kind == ListItem && len(b.Lines) > 0 && len(b.Lines[0].Words) > 0 {
-			if _, _, ok := listMarker(b.Lines[0].Words[0].Text); ok {
+			if _, _, ok := listMarker(b.Lines[0].Words[0].Text); ok || letterBullet(b.Lines[0]) {
 				b.Marker = b.Lines[0].Words[0].Text
 			}
 		}
 	}
-	p.public, p.classified = joinHeadings(classify(out, model, titles)), true
+	classified := classify(out, model, titles, p.bullets())
+	if p.Number == 1 {
+		titlePage(classified)
+	}
+	p.public, p.classified = joinHeadings(classified), true
 	return p.public, nil
 }
 
@@ -231,6 +242,7 @@ func (p *Page) layout(ctx context.Context, furniture bool) ([]layout.Block, erro
 			return nil, publicErr(err)
 		}
 		tags := p.readTags(ctx, pc)
+		tags.replaceText(pc.glyphs)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

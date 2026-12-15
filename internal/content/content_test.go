@@ -641,3 +641,37 @@ func TestMarkedContentInFormsWithTheirOwnNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestMarks(t *testing.T) {
+	fx := newFixture(t, nil)
+	marks := func(content string) []Mark {
+		var out []Mark
+		in := New(fx.f, font.NewCache(fx.f), Sink{Mark: func(m Mark) { out = append(out, m) }})
+		in.Run(ctx, []byte(content), fx.res, Identity)
+		return out
+	}
+	disc := "10 12 m 10 13.1 10.9 14 12 14 c 13.1 14 14 13.1 14 12 c 14 10.9 13.1 10 12 10 c 10.9 10 10 10.9 10 12 c "
+	for _, tc := range []struct {
+		name, content string
+		want          []Mark
+	}{
+		{"a filled disc", disc + "f", []Mark{{10, 10, 14, 14}}},
+		{"a stroked circle", disc + "S", []Mark{{10, 10, 14, 14}}},
+		{"a filled square", "10 10 3 3 re f", []Mark{{10, 10, 13, 13}}},
+		{"the transformation applies", "2 0 0 2 0 0 cm 10 10 3 3 re f", []Mark{{20, 20, 26, 26}}},
+		{"too large", "10 10 20 20 re f", nil},
+		{"too small", "10 10 0.5 0.5 re f", nil},
+		{"too long for its height", "10 10 9 3 re f", nil},
+		{"not painted", "10 10 3 3 re n", nil},
+		{"hidden by the clipping path", "0 0 5 5 re W n 10 10 3 3 re f", nil},
+	} {
+		got := marks(tc.content)
+		ok := len(got) == len(tc.want)
+		for i := 0; ok && i < len(got); i++ {
+			ok = near(got[i].X0, tc.want[i].X0) && near(got[i].Y0, tc.want[i].Y0) && near(got[i].X1, tc.want[i].X1) && near(got[i].Y1, tc.want[i].Y1)
+		}
+		if !ok {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

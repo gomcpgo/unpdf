@@ -194,6 +194,12 @@ type pageTags struct {
 	// figures are the figures with a description that have content on the
 	// page, in the order of the tree.
 	figures []tagFigure
+	// replace gives, for the identifier of marked content, as its glyphs
+	// carry it, the text that an element it is part of gives in place of
+	// its content: an index into actuals, which holds each element's text
+	// once.
+	replace map[int]int
+	actuals []string
 }
 
 // tagFigure is a figure that the structure tree describes in words.
@@ -260,6 +266,10 @@ type structNode struct {
 	// alt is the element's description, once described says it was read.
 	alt       string
 	described bool
+	// actual is the text the element gives in place of its content, once
+	// replaced says it was read.
+	actual   string
+	replaced bool
 }
 
 // tagReader reads the branches of the structure tree that reach one page.
@@ -612,6 +622,34 @@ func (p *Page) readTags(ctx context.Context, pc *pageContent) *pageTags {
 	}
 	for i, o := range pc.formOwners {
 		tags.forms[i] = block(o)
+	}
+	// The text that elements give in place of their content.
+	actual := map[*structNode]int{}
+	replace := func(mcid int, o pdfobj.Object) {
+		ref, ok := o.(pdfobj.Ref)
+		if !ok {
+			return
+		}
+		e, text := r.replacement(ref)
+		if e == nil {
+			return
+		}
+		k, ok := actual[e]
+		if !ok {
+			k = len(tags.actuals)
+			actual[e] = k
+			tags.actuals = append(tags.actuals, text)
+		}
+		if tags.replace == nil {
+			tags.replace = map[int]int{}
+		}
+		tags.replace[mcid] = k
+	}
+	for mcid, o := range owners {
+		replace(mcid, o)
+	}
+	for i, o := range pc.formOwners {
+		replace(content.FormMCID+i, o)
 	}
 	// The pictures of each figure. One may be the content of an element as
 	// a whole, with no marked content around it.
@@ -1167,4 +1205,62 @@ func joinLine(to *layout.Line, l layout.Line) {
 func grow(b *layout.Block, box layout.Box) {
 	b.Box.X0, b.Box.Y0 = math.Min(b.Box.X0, box.X0), math.Min(b.Box.Y0, box.Y0)
 	b.Box.X1, b.Box.Y1 = math.Max(b.Box.X1, box.X1), math.Max(b.Box.Y1, box.Y1)
+}
+
+// replacement returns the element above an owner of marked content that
+// gives text in place of its content, with /ActualText, and that text. Of
+// several, the outermost replaces the content of the others too. A figure
+// is left alone: its /ActualText is its description. So is text that says
+// it could not be told, U+FFFD, as some producers write over glyphs that
+// decode well, and text with nothing in it but spaces and control
+// characters, such as the line break that some give a line's end.
+func (r *tagReader) replacement(leaf pdfobj.Ref) (*structNode, string) {
+	var found *structNode
+	for e := r.node(leaf, 0); e != nil; e = e.parent {
+		if e.role == "Figure" {
+			return nil, ""
+		}
+		if !e.replaced {
+			e.replaced = true
+			if s, ok := r.d.f.String(r.ctx, e.dict["ActualText"]); ok {
+				t := pdfobj.DecodeText(s)
+				said := strings.IndexFunc(t, func(c rune) bool { return !unicode.IsSpace(c) && !unicode.IsControl(c) }) >= 0
+				if said && !strings.ContainsRune(t, unicode.ReplacementChar) && len(t) <= maxAltText {
+					e.actual = t
+				}
+			}
+		}
+		if e.actual != "" {
+			found = e
+		}
+	}
+	if found == nil {
+		return nil, ""
+	}
+	return found, found.actual
+}
+
+// replaceText gives the glyphs of each element that the tree gives text for
+// in place of its content that text: the first glyph of the element on the
+// page carries it, and the others none, as for /ActualText on marked
+// content. Glyphs whose marked content has its own /ActualText keep it.
+func (t *pageTags) replaceText(glyphs []content.Glyph) {
+	if t == nil || len(t.replace) == 0 {
+		return
+	}
+	used := make([]bool, len(t.actuals))
+	for i := range glyphs {
+		g := &glyphs[i]
+		if g.MCID < 0 || g.Replaced {
+			continue
+		}
+		k, ok := t.replace[g.MCID]
+		if !ok {
+			continue
+		}
+		g.Text, g.Mapped, g.Replaced = "", true, true
+		if !used[k] {
+			g.Text, used[k] = t.actuals[k], true
+		}
+	}
 }

@@ -2,7 +2,7 @@
 
 A pure-Go library for getting the content out of PDF files, built for feeding documents to language models and search indexes.
 
-**Status: early.** It opens, repairs and decrypts PDFs, reads metadata, and extracts text in reading order: as Markdown with headings, lists, tables and links, as plain text, or as blocks, lines and words with their positions. It finds tables and gives their cells, reads the structure tree of tagged PDFs, and returns the outline, links, comments and form fields. It lists the images on each page and extracts them as PNG or JPEG files.
+**Status: early.** It opens, repairs and decrypts PDFs, reads metadata, and extracts text in reading order: as Markdown with headings, lists, tables, links and emphasis, as plain text, or as blocks, lines and words with their positions. It finds tables and gives their cells, reads the structure tree of tagged PDFs, and returns the outline, links, comments and form fields. It lists the images on each page and extracts them as PNG or JPEG files.
 
 - No cgo, no external programs, no dependencies outside the Go standard library.
 - Safe on untrusted input: bounded memory, configurable limits, no panics on malformed files. Every parser has a fuzz target.
@@ -163,10 +163,10 @@ go run github.com/gomcpgo/unpdf/cmd/unpdf images -out pictures report.pdf
   - Text that is clipped away, outside the crop box, or drawn twice on top of itself is left out. Invisible text is left out too, unless it is the OCR layer of a scanned page.
   - Scanned pages flagged.
 - Structure:
-  - Headings, from font size and weight compared with the body text, and from the document outline where there is one. Levels follow the sizes the document uses.
-  - Bulleted and numbered list items, with nesting.
+  - Headings, from font size and weight compared with the body text, from section numbers ("2.1 Results") for headings set at body size, and from the document outline where there is one. Levels follow the sizes the document uses, or the depth of the section number.
+  - Bulleted and numbered list items, with nesting, also where the bullets are drawn as discs or squares and not written.
   - Tagged PDFs, as Word, browsers, InDesign and accessible exports make them: the structure tree gives the reading order, the headings with their levels, the list items and the tables. A page whose tags leave out much of its text is laid out from its geometry instead.
-  - Markdown built from these, with web links.
+  - Markdown built from these, with web links, and with bold and italic where a run of words differs from the rest of its paragraph (`OmitEmphasis` turns it off).
   - The outline with page numbers, link targets with their anchor text, comment annotations, and form fields with their values.
 - Tables:
   - From the structure tree of a tagged PDF, with merged cells and header rows as tagged. Where the tags leave out how many columns a cell covers, that is worked out from where its text stands over the columns, for a heading over a group of columns above all.
@@ -186,7 +186,7 @@ go run github.com/gomcpgo/unpdf/cmd/unpdf images -out pictures report.pdf
 
 - Table detection without tags is a judgement, and it errs both ways. The labels of a diagram that happen to line up in rows and columns can be taken for a table. A table without rules whose cells hold wrapped text, with nothing to mark where a row ends, is left as text. Check `Confidence`, and expect surprises in documents full of figures.
 - Markdown tables have no merged cells: the text of a merged cell is in its first position and the rest are empty. Markdown has one header row, so where a table has several (`HeaderRows`), each column's heading is its headings from the top level down, joined with " / ". Where the header rows are not known, the first row is shown as the header row. They are known when the document tags them, when a ruled table rules off its header from rows of figures that no rule separates, and, in a table found by alignment, when figures or a rule show where the headings end; a heading set over several lines is then one cell.
-- Without tags, a heading at body size and weight is found only if the outline names it, a list whose bullets are drawn as graphics comes out as plain lines, and text set large for other reasons, such as the names on a title page, can be taken for a heading.
+- Without tags, a heading at body size and weight is found only if the outline names it or it is numbered as a section, and text set large for other reasons can be taken for a heading. On a first page, centred lines with no text under them, as the names and dates of a title page, are not.
 - A tagged document is taken at its word. Where it tags its headings, text it tags as a paragraph is not made a heading for being bold, so a heading the author did not tag is missed.
 - A two-column layout whose columns hold only a word or two per line is read across, like a table.
 - In right-to-left text, a number next to a Latin phrase keeps its position on the page, which is ambiguous; vowel points may be attached to the wrong side of a letter.

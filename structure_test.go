@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	helveticaBold = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>`
+	helveticaBold    = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>`
+	helveticaOblique = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>`
 	// filler is enough body text for the document to know its body size.
 	filler = "BT /F1 10 Tf 72 300 Td (Body text that sets the usual size of the document, in several lines,) Tj " +
 		"0 -12 Td (so that there is no doubt about which size is the size of ordinary paragraphs) Tj " +
@@ -192,4 +193,134 @@ func TestBlockKindString(t *testing.T) {
 	if Paragraph.String() != "paragraph" || Heading.String() != "heading" || ListItem.String() != "list item" {
 		t.Error("BlockKind names changed")
 	}
+}
+
+func TestNumberedHeadingsAtBodySize(t *testing.T) {
+	para := func(y int, text string) string {
+		return fmt.Sprintf("BT /F1 10 Tf 72 %d Td (%s) Tj 0 -12 Td (%s) Tj ET ", y, text, "and a second line to make a paragraph of it, as body text is.")
+	}
+	line := func(y int, text string) string { return fmt.Sprintf("BT /F1 10 Tf 72 %d Td (%s) Tj ET ", y, text) }
+	_, blocks := structured(t,
+		"BT /F1 20 Tf 72 760 Td (A Title) Tj ET "+
+			line(730, "1 Introduction")+para(712, "The first section starts here")+
+			line(680, "2 Method")+line(660, "2.1 Sensors")+para(642, "The method is told here")+
+			line(610, "2.2 Field Layout")+para(592, "The field is told of here")+
+			// Numbered lines one after the other are the items of a list.
+			line(555, "1 Apples")+line(535, "2 Pears")+line(515, "3 Plums")+
+			// A line of a table of contents ends with its page number; a
+			// label and a colon start a paragraph; a number with no
+			// neighbour in the document is not a section.
+			line(490, "3 Results 12")+line(465, "3. Case: When Both Are Set")+line(440, "9 Lives")+line(415, "4 ways round it"),
+		nil)
+	sameStrings(t, "numbered headings", describe(blocks), []string{
+		"h1: A Title",
+		"h2: 1 Introduction",
+		"p: The first section starts here / and a second line to make a paragraph of it, as body text is.",
+		"h2: 2 Method",
+		"h3: 2.1 Sensors",
+		"p: The method is told here / and a second line to make a paragraph of it, as body text is.",
+		"h3: 2.2 Field Layout",
+		"p: The field is told of here / and a second line to make a paragraph of it, as body text is.",
+		"p: 1 Apples",
+		"p: 2 Pears",
+		"p: 3 Plums",
+		"p: 3 Results 12",
+		"li0[3.]: 3. Case: When Both Are Set",
+		"p: 9 Lives",
+		"p: 4 ways round it", // no capital letter: a sentence
+	})
+}
+
+func TestTitlePage(t *testing.T) {
+	// block makes a one-line block from x0 to x1 at y, in 10 point type.
+	block := func(kind BlockKind, level int, looks bool, x0, x1, y float64, text string) Block {
+		w := Word{Text: text, Size: 10, Box: Box{x0, y, x1, y + 10}}
+		return Block{Kind: kind, Level: level, looks: looks, Box: w.Box, Lines: []Line{{Words: []Word{w}, Box: w.Box}}}
+	}
+	page := []Block{
+		block(Heading, 1, true, 150, 450, 100, "The Title"),
+		block(Heading, 2, true, 200, 400, 140, "The Authors"),
+		block(Heading, 3, true, 220, 380, 160, "An Affiliation"),
+		block(Heading, 2, true, 260, 340, 200, "A Date"),
+		block(Paragraph, 0, false, 180, 420, 240, "A notice, centred too."),
+		block(Heading, 3, true, 270, 330, 300, "Abstract"),
+		block(Paragraph, 0, false, 72, 528, 320, "The abstract, set full width under its heading."),
+		block(Heading, 3, true, 72, 200, 400, "Left Aligned"),
+		block(Heading, 2, false, 250, 350, 450, "From The Outline"),
+		block(Paragraph, 0, false, 250, 350, 470, "Centred words."),
+		block(Heading, 3, true, 250, 350, 500, "Over A Heading"),
+		block(Heading, 4, true, 72, 200, 520, "Under It"),
+		block(Paragraph, 0, false, 72, 528, 540, "Body text under both."),
+	}
+	titlePage(page)
+	sameStrings(t, "title page", describe(page), []string{
+		"h1: The Title",
+		"p: The Authors",
+		"p: An Affiliation",
+		"p: A Date",
+		"p: A notice, centred too.",
+		"h3: Abstract",
+		"p: The abstract, set full width under its heading.",
+		"h3: Left Aligned",     // not centred
+		"h2: From The Outline", // not found by its looks
+		"p: Centred words.",
+		"h3: Over A Heading", // a heading under it, and text under that
+		"h4: Under It",
+		"p: Body text under both.",
+	})
+}
+
+func TestDrawnBullets(t *testing.T) {
+	// dot draws a bullet 3 points square that ends 7 points before x, level
+	// with the middle of 10 point text on the baseline y.
+	dot := func(x, y float64) string { return fmt.Sprintf("%.1f %.1f 3 3 re f ", x-10, y+2) }
+	text := func(x, y float64, s string) string {
+		return fmt.Sprintf("BT /F1 10 Tf %.1f %.1f Td (%s) Tj ET ", x, y, s)
+	}
+	_, blocks := structured(t,
+		text(72, 740, "An introduction to the list:")+
+			dot(84, 728)+text(84, 728, "First item")+
+			dot(100, 716)+text(100, 716, "Nested item")+
+			dot(84, 704)+text(84, 704, "Second item, which is long enough")+text(84, 692, "to go on to a second line")+
+			// The keys of a legend set in a row.
+			dot(84, 650)+text(84, 650, "Apples")+dot(160, 650)+text(160, 650, "Pears")+
+			dot(84, 638)+text(84, 638, "Plums")+dot(160, 638)+text(160, 638, "Quinces")+
+			// A mark beside one line only, and one beside a letter.
+			fmt.Sprintf("%.1f %.1f 3 3 re f ", 59.0, 602.0)+text(72, 600, "A paragraph with a mark beside it.")+
+			// Marks as high as the capitals, not level with the middle.
+			fmt.Sprintf("%.1f %.1f 3 3 re f ", 71.0, 586.0)+text(84, 580, "High mark")+fmt.Sprintf("%.1f %.1f 3 3 re f ", 71.0, 574.0)+text(84, 568, "Another high mark")+
+			dot(84, 540)+text(84, 540, "x")+dot(84, 528)+text(84, 528, "y"),
+		nil)
+	sameStrings(t, "drawn bullets", describe(blocks), []string{
+		"p: An introduction to the list:",
+		"li0[]: First item",
+		"li1[]: Nested item",
+		"li0[]: Second item, which is long enough / to go on to a second line",
+		"p: Apples Pears / Plums Quinces",
+		"p: A paragraph with a mark beside it.",
+		"p: High mark / Another high mark",
+		"p: x / y",
+	})
+}
+
+func TestLetterBullets(t *testing.T) {
+	_, blocks := structured(t,
+		"BT /F1 10 Tf 72 740 Td (\\225) Tj 14 0 Td (Prune the apples and pears.) Tj "+
+			// "o" set apart by a tab, and in another font.
+			"22 -12 Td (o) Tj 14 0 Td (Start with dead wood.) Tj "+
+			"-14 -12 Td /F2 10 Tf (o) Tj /F1 10 Tf ( Then open the centre.) Tj "+
+			"-36 -12 Td (\\225) Tj 14 0 Td (Check the ties.) Tj ET "+
+			// "o" as a word: "or", with a plain space, in the same font.
+			"BT /F1 10 Tf 72 660 Td (Se puede podar en invierno) Tj 0 -12 Td (o en verano, segun el arbol.) Tj ET "+
+			"BT /F1 10 Tf 72 620 Td (\\247) Tj 20 0 Td (A section sign set apart.) Tj ET ",
+		nil)
+	bullet := string(rune(0x2022))
+	sameStrings(t, "letter bullets", describe(blocks), []string{
+		"li0[" + bullet + "]: " + bullet + " Prune the apples and pears.",
+		"li1[o]: o Start with dead wood.",
+		"li1[o]: o Then open the centre.",
+		"li0[" + bullet + "]: " + bullet + " Check the ties.",
+		"p: Se puede podar en invierno / o en verano, segun el arbol.",
+		"li0[§]: § A section sign set apart.",
+	})
 }

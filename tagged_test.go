@@ -989,3 +989,68 @@ func TestFigureDescriptionsAreCapped(t *testing.T) {
 		t.Errorf("%d figures described, want %d, then the text:\n%.200s", n, maxPageFigures, md)
 	}
 }
+
+func TestReplacementTextOfElements(t *testing.T) {
+	b := pdftest.New()
+	font := b.Add(helvetica)
+	names := strings.Fields("root doc p1 soft p2 p3 brk p4 bad fig p5 outer inner p6 own parents")
+	e := map[string]int{}
+	for _, name := range names {
+		e[name] = b.Reserve()
+	}
+	ref := func(names ...string) string {
+		var out []string
+		for _, n := range names {
+			out = append(out, fmt.Sprintf("%d 0 R", e[n]))
+		}
+		return strings.Join(out, " ")
+	}
+	elem := func(name, role, parent, more string) {
+		b.Set(e[name], fmt.Sprintf("<< /Type /StructElem /S /%s /P %s %s >>", role, ref(parent), more))
+	}
+	b.Set(e["root"], fmt.Sprintf("<< /Type /StructTreeRoot /K %s /ParentTree %s >>", ref("doc"), ref("parents")))
+	elem("doc", "Document", "root", "/K ["+ref("p1", "p2", "p3", "p4", "fig", "p5", "p6")+"]")
+	elem("p1", "P", "doc", "/K [0 "+ref("soft")+" 2]")
+	elem("soft", "Span", "p1", "/ActualText <FEFF00AD> /K 1") // the hyphen at a line's end is soft
+	elem("p2", "P", "doc", "/ActualText (Replaced words) /K 3")
+	elem("p3", "P", "doc", "/K "+ref("brk"))
+	elem("brk", "Span", "p3", "/ActualText (\\n) /K 4") // a line break says nothing
+	elem("p4", "P", "doc", "/K "+ref("bad"))
+	elem("bad", "Span", "p4", "/ActualText <FEFFFFFD> /K 5")    // nor does text that could not be told
+	elem("fig", "Figure", "doc", "/ActualText (A figure) /K 6") // a figure's is its description
+	elem("p5", "P", "doc", "/K "+ref("outer"))
+	elem("outer", "Span", "p5", "/ActualText (Outer) /K "+ref("inner"))
+	elem("inner", "Span", "outer", "/ActualText (Inner) /K 7")
+	elem("p6", "P", "doc", "/K "+ref("own"))
+	elem("own", "Span", "p6", "/ActualText (Element) /K 8")
+	b.Set(e["parents"], fmt.Sprintf("<< /Nums [0 [%s]] >>", ref("p1", "soft", "p1", "p2", "brk", "bad", "fig", "inner", "own")))
+	mc := func(id int, content string) string {
+		return fmt.Sprintf("/Span << /MCID %d >> BDC %s EMC ", id, content)
+	}
+	content := "BT /F1 10 Tf 72 700 Td " + mc(0, "(an exam) Tj") + mc(1, "(-) Tj") + "0 -12 Td " + mc(2, "(ple here) Tj") + "ET " +
+		"BT /F1 10 Tf 72 660 Td " + mc(3, "(Old text) Tj") + "ET " +
+		"BT /F1 10 Tf 72 630 Td " + mc(4, "(kept) Tj") + "ET " +
+		"BT /F1 10 Tf 72 600 Td " + mc(5, "(also kept) Tj") + "ET " +
+		"BT /F1 10 Tf 72 570 Td " + mc(6, "(Label) Tj") + "ET " +
+		"BT /F1 10 Tf 72 540 Td " + mc(7, "(nested) Tj") + "ET " +
+		"BT /F1 10 Tf 72 510 Td /Span << /MCID 8 /ActualText (Own) >> BDC (x) Tj EMC ET "
+	b.CatalogExtra = fmt.Sprintf("/StructTreeRoot %s /MarkInfo << /Marked true >>", ref("root"))
+	b.Pages(pdftest.PageSpec{Content: content, Resources: fmt.Sprintf("<< /Font << /F1 %d 0 R >> >>", font), Extra: "/StructParents 0"})
+	doc := openBytes(t, b.Bytes(), Options{})
+
+	p, _ := doc.Page(ctx, 1)
+	blocks, err := p.Blocks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, blk := range blocks {
+		for _, l := range blk.Lines {
+			got = append(got, l.Text())
+		}
+	}
+	want := []string{"an exam­", "ple here", "Replaced words", "kept", "also kept", "Label", "Outer", "Own"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("lines:\n got %q\nwant %q", got, want)
+	}
+}
