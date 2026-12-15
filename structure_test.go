@@ -194,3 +194,39 @@ func TestBlockKindString(t *testing.T) {
 		t.Error("BlockKind names changed")
 	}
 }
+
+func TestNumberedHeadingsAtBodySize(t *testing.T) {
+	para := func(y int, text string) string {
+		return fmt.Sprintf("BT /F1 10 Tf 72 %d Td (%s) Tj 0 -12 Td (%s) Tj ET ", y, text, "and a second line to make a paragraph of it, as body text is.")
+	}
+	line := func(y int, text string) string { return fmt.Sprintf("BT /F1 10 Tf 72 %d Td (%s) Tj ET ", y, text) }
+	_, blocks := structured(t,
+		"BT /F1 20 Tf 72 760 Td (A Title) Tj ET "+
+			line(730, "1 Introduction")+para(712, "The first section starts here")+
+			line(680, "2 Method")+line(660, "2.1 Sensors")+para(642, "The method is told here")+
+			line(610, "2.2 Field Layout")+para(592, "The field is told of here")+
+			// Numbered lines one after the other are the items of a list.
+			line(555, "1 Apples")+line(535, "2 Pears")+line(515, "3 Plums")+
+			// A line of a table of contents ends with its page number; a
+			// label and a colon start a paragraph; a number with no
+			// neighbour in the document is not a section.
+			line(490, "3 Results 12")+line(465, "3. Case: When Both Are Set")+line(440, "9 Lives")+line(415, "4 ways round it"),
+		nil)
+	sameStrings(t, "numbered headings", describe(blocks), []string{
+		"h1: A Title",
+		"h2: 1 Introduction",
+		"p: The first section starts here / and a second line to make a paragraph of it, as body text is.",
+		"h2: 2 Method",
+		"h3: 2.1 Sensors",
+		"p: The method is told here / and a second line to make a paragraph of it, as body text is.",
+		"h3: 2.2 Field Layout",
+		"p: The field is told of here / and a second line to make a paragraph of it, as body text is.",
+		"p: 1 Apples",
+		"p: 2 Pears",
+		"p: 3 Plums",
+		"p: 3 Results 12",
+		"li0[3.]: 3. Case: When Both Are Set",
+		"p: 9 Lives",
+		"p: 4 ways round it", // no capital letter: a sentence
+	})
+}

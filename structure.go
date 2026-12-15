@@ -6,9 +6,12 @@ package unpdf
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // BlockKind says what part a block plays in the document.
@@ -46,6 +49,9 @@ type styleModel struct {
 	// tagsHeadings reports that the document's structure tree marks
 	// headings, so that its word on what is a heading can be taken.
 	tagsHeadings bool
+	// sections holds the section numbers, "2.1", that start lines read as
+	// numbered headings on the pages sampled, at body size or larger.
+	sections map[string]bool
 }
 
 // styleSample is how many pages are read to learn a document's styles.
@@ -74,6 +80,11 @@ func (d *Document) style(ctx context.Context) (*styleModel, error) {
 	chars := map[float64]int{}
 	bold := map[float64]int{}
 	long := map[float64]int{} // characters in blocks too long to be headings
+	type numbered struct {
+		key  string
+		size float64
+	}
+	var sections []numbered
 	tagged := false
 	for _, num := range sample {
 		page, err := d.Page(ctx, num)
@@ -95,6 +106,15 @@ func (d *Document) style(ctx context.Context) (*styleModel, error) {
 			}
 			if b.Furniture || b.Angle != 0 {
 				continue
+			}
+			if len(b.Lines) == 1 && len(b.Lines[0].Words) > 1 && sectionNumber(b.Lines[0].Words[0].Text) != nil {
+				words := make([]Word, len(b.Lines[0].Words))
+				for i, w := range b.Lines[0].Words {
+					words[i] = Word{Text: w.Text, Box: Box(w.Box), Size: w.Size}
+				}
+				if nums := numberedLine(words); nums != nil {
+					sections = append(sections, numbered{sectionKey(nums), roundSize(words[1].Size)})
+				}
 			}
 			for _, l := range b.Lines {
 				for _, w := range l.Words {
@@ -118,6 +138,12 @@ func (d *Document) style(ctx context.Context) (*styleModel, error) {
 		}
 	}
 	m.boldBody = bold[m.body]*2 > most
+	m.sections = map[string]bool{}
+	for _, s := range sections {
+		if s.size >= m.body*0.95 {
+			m.sections[s.key] = true
+		}
+	}
 	for size, c := range chars {
 		if size < m.body*headingRatio || c < 3 {
 			continue
@@ -300,8 +326,9 @@ func markerShape(marker string) string {
 // A block that holds several list items, or a paragraph followed by list
 // items, is split so that each item is a block of its own.
 func classify(blocks []Block, m *styleModel, titles []outlineTitle) []Block {
+	sections := m.numberedHeadings(blocks)
 	out := make([]Block, 0, len(blocks))
-	for _, b := range blocks {
+	for i, b := range blocks {
 		if b.Furniture || b.Angle != 0 || b.fixed {
 			out = append(out, b)
 			continue
@@ -320,6 +347,11 @@ func classify(blocks []Block, m *styleModel, titles []outlineTitle) []Block {
 		// something else is not one, however it is set.
 		if level := m.headingLevel(&b); level > 0 && !(b.tagged && m.tagsHeadings) {
 			b.Kind, b.Level = Heading, level
+			out = append(out, b)
+			continue
+		}
+		if sections[i] > 0 {
+			b.Kind, b.Level = Heading, sections[i]
 			out = append(out, b)
 			continue
 		}
@@ -490,4 +522,184 @@ func (d *Document) outlineTitles(ctx context.Context, n int) ([]outlineTitle, er
 		d.titles = index
 	}
 	return d.titles[n], nil
+}
+
+// sectionNumber returns the numbers of a section number such as "2", "2.1"
+// or "4.2.3.", the first word of a numbered heading, or nil when word is
+// not one. Each part has one or two digits and the first is not 0.
+func sectionNumber(word string) []int {
+	word = strings.TrimSuffix(word, ".")
+	parts := strings.Split(word, ".")
+	if len(parts) > 4 {
+		return nil
+	}
+	nums := make([]int, len(parts))
+	for i, p := range parts {
+		if len(p) == 0 || len(p) > 2 || !isDigits(p) {
+			return nil
+		}
+		nums[i] = int(p[0] - '0')
+		if len(p) == 2 {
+			nums[i] = nums[i]*10 + int(p[1]-'0')
+		}
+	}
+	if nums[0] == 0 {
+		return nil
+	}
+	return nums
+}
+
+// sectionKey writes section numbers as a key, "2.1".
+func sectionKey(nums []int) string {
+	var b strings.Builder
+	for i, n := range nums {
+		if i > 0 {
+			b.WriteByte('.')
+		}
+		b.WriteString(strconv.Itoa(n))
+	}
+	return b.String()
+}
+
+// numberedLine returns the section number of a line that reads like a
+// numbered heading: a section number, then a few words that start with a
+// capital letter and do not end as a sentence or a clause does, with no
+// gap in the line wide enough to part the cells of a table.
+func numberedLine(words []Word) []int {
+	if len(words) < 2 || len(words) > 14 {
+		return nil
+	}
+	nums := sectionNumber(words[0].Text)
+	if nums == nil {
+		return nil
+	}
+	if first, _ := utf8.DecodeRuneInString(words[1].Text); !unicode.IsUpper(first) {
+		return nil
+	}
+	// A line of a table of contents ends with its page number.
+	last := words[len(words)-1].Text
+	if strings.ContainsAny(last[len(last)-1:], ".,;:") || isDigits(last) {
+		return nil
+	}
+	chars := 0
+	for i, w := range words {
+		// A label and a colon, "1. Case: …", start a paragraph.
+		if i < len(words)-1 && strings.HasSuffix(w.Text, ":") {
+			return nil
+		}
+		chars += len(w.Text) + 1
+		if i > 0 && w.Box.X0-words[i-1].Box.X1 > 2*w.Size {
+			return nil
+		}
+	}
+	if chars > 100 {
+		return nil
+	}
+	return nums
+}
+
+// sectionNeighbour reports whether a section number in the document has
+// a neighbour, a section number that comes just before or after it, or
+// its parent or its first child: "2.1" has "2", "2.2" or "2.1.1".
+func sectionNeighbour(nums []int, sections map[string]bool) bool {
+	n := len(nums)
+	near := [][]int{append(slices.Clone(nums), 1)}
+	if n > 1 {
+		near = append(near, nums[:n-1])
+	}
+	if nums[n-1] > 1 {
+		near = append(near, append(slices.Clone(nums[:n-1]), nums[n-1]-1))
+	}
+	near = append(near, append(slices.Clone(nums[:n-1]), nums[n-1]+1))
+	for _, k := range near {
+		if sections[sectionKey(k)] {
+			return true
+		}
+	}
+	return false
+}
+
+// sibling reports whether two section numbers are next to each other at
+// the same depth, as the numbers of a list's items are: "2" and "3", "2.1"
+// and "2.2".
+func sibling(a, b []int) bool {
+	n := len(a)
+	if n != len(b) || !slices.Equal(a[:n-1], b[:n-1]) {
+		return false
+	}
+	d := a[n-1] - b[n-1]
+	return d == 1 || d == -1
+}
+
+// numberedHeadings finds the numbered headings among a page's blocks that
+// are set at body size and weight, which their looks do not tell from a
+// paragraph: "2.1 Results" on a line of its own. It returns the level of
+// each, by block, 0 for a block that is not one.
+//
+// The line reads like a heading, and the document has a section number
+// next to its number, on this page or on the pages sampled for its styles,
+// so that a lone line that happens to start with a number is not taken.
+// A number next to its own neighbour, "2" right after "1" with nothing
+// between, is an item of a list. The level is the depth of the number,
+// one lower where the document has headings set larger, its title.
+func (m *styleModel) numberedHeadings(blocks []Block) []int {
+	levels := make([]int, len(blocks))
+	nums := make([][]int, len(blocks))
+	var page map[string]bool
+	for i := range blocks {
+		b := &blocks[i]
+		if b.Furniture || b.Angle != 0 || b.fixed || len(b.Lines) != 1 || (b.tagged && m.tagsHeadings) {
+			continue
+		}
+		words := b.Lines[0].Words
+		n := numberedLine(words)
+		if n == nil {
+			continue
+		}
+		if size := roundSize(words[1].Size); size < m.body*0.95 || size >= m.body*headingRatio {
+			continue
+		}
+		nums[i] = n
+		if page == nil {
+			page = map[string]bool{}
+		}
+		page[sectionKey(n)] = true
+	}
+	if page == nil {
+		return levels
+	}
+	for k := range m.sections {
+		page[k] = true
+	}
+	// The number that the block next to a block starts with.
+	first := func(j int) []int {
+		if j < 0 || j >= len(blocks) || len(blocks[j].Lines) == 0 || len(blocks[j].Lines[0].Words) == 0 {
+			return nil
+		}
+		return sectionNumber(blocks[j].Lines[0].Words[0].Text)
+	}
+	offset := 0
+	if len(m.headings) > 0 {
+		offset = 1
+	}
+	for i, n := range nums {
+		if n == nil || !sectionNeighbour(n, page) {
+			continue
+		}
+		prev, next := i-1, i+1
+		for prev >= 0 && blocks[prev].Furniture {
+			prev--
+		}
+		for next < len(blocks) && blocks[next].Furniture {
+			next++
+		}
+		if p := first(prev); p != nil && sibling(p, n) {
+			continue
+		}
+		if q := first(next); q != nil && sibling(q, n) {
+			continue
+		}
+		levels[i] = min(len(n)+offset, 6)
+	}
+	return levels
 }

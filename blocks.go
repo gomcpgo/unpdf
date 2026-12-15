@@ -77,7 +77,8 @@ type Block struct {
 	// Kind says whether the block is a heading, a list item or a paragraph.
 	// A tagged document says so itself. Otherwise it is worked out from the
 	// layout: a heading is a short block set larger or bolder than the body
-	// text, a list item starts with a bullet or a number.
+	// text, or a line that starts with a section number, "2.1 Results"; a
+	// list item starts with a bullet or a number.
 	Kind BlockKind
 	// Level is the rank of a heading, 1 to 6 with 1 the largest, or the
 	// depth of a list item, 0 for the outermost.

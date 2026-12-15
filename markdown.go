@@ -69,8 +69,9 @@ func (o MarkdownOptions) tableConfidence() float64 {
 //
 // A tagged page gives its own headings, lists and tables. Elsewhere the
 // structure is inferred from the layout: a heading is a short block set
-// larger or bolder than the body text, or one that matches an entry of the
-// document outline, and its level follows its size. A table is shown as a
+// larger or bolder than the body text, a line that starts with a section
+// number such as "2.1", or one that matches an entry of the document
+// outline, and its level follows its size or the depth of its number. A table is shown as a
 // table when Page.Tables finds it with a confidence of at least
 // MinTableConfidence, DefaultTableConfidence unless set, and as lines of
 // text otherwise. Its header rows, or its first row where they are not

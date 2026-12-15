@@ -23,6 +23,12 @@ still change in a minor version; each such change is listed here.
   cell get none. `MarkdownOptions.OmitEmphasis`, and `-no-emphasis` on the
   command line, turn it off. Asterisks in the text, and underscores at the
   start or end of a word, are escaped (#19).
+- Without tags, a numbered heading set at body size and weight, "2.1 Results"
+  on a line of its own, is a heading when the document has a section number
+  next to its own, such as "2" or "2.2". Its level is the depth of its number,
+  one lower where the document has a title set larger. Numbers one after
+  another with nothing between are a list, and a line that ends with a page
+  number or starts with a label and a colon is not a heading (#18).
 
 ### Changed
 

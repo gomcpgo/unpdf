@@ -173,14 +173,14 @@ func generatedFrom(src string) []string {
 // Markdown, by file.
 var knownHeadings = map[string][]difference{
 	"generated/paper": {{
-		want: "## 1 Introduction\n## 2 Method\n### 2.1 Sensors and loggers\n### 2.2 Field layout\n## 3 Calibration\n## 4 Results\n### 4.1 Drift\n### 4.2 How many sensors\n## 5 Conclusion",
-		got:  "## Ilse Varga, Dmitri Halloran and Ana Beltrão\n### Field Station for Applied Hydrology\n### Department of Agricultural Measurement\n## March 2026",
-		why:  "numbered headings set at body size are found only from an outline (issue 18), and the lines of a title page set large are taken for headings (issue 17)",
+		want: "Sensors\n## 1 Introduction",
+		got:  "Sensors\n## Ilse Varga, Dmitri Halloran and Ana Beltrão\n### Field Station for Applied Hydrology\n### Department of Agricultural Measurement\n## March 2026\n## 1 Introduction",
+		why:  "the lines of a title page set large are taken for headings (issue 17)",
 	}},
 	"generated/paper-word": {{
-		want: "## 1 Introduction\n## 2 Method\n### 2.1 Sensors and loggers\n### 2.2 Field layout\n## 3 Calibration\n## 4 Results\n### 4.1 Drift\n### 4.2 How many sensors\n## 5 Conclusion",
-		got:  "## Ilse Varga, Dmitri Halloran and Ana Beltrão\n### Field Station for Applied Hydrology Department of Agricultural Measurement\n## March 2026",
-		why:  "numbered headings set at body size are found only from an outline (issue 18), and the lines of a title page set large are taken for headings (issue 17)",
+		want: "Sensors\n## 1 Introduction",
+		got:  "Sensors\n## Ilse Varga, Dmitri Halloran and Ana Beltrão\n### Field Station for Applied Hydrology Department of Agricultural Measurement\n## March 2026\n## 1 Introduction",
+		why:  "the lines of a title page set large are taken for headings (issue 17)",
 	}},
 }
 
