@@ -29,6 +29,11 @@ still change in a minor version; each such change is listed here.
   one lower where the document has a title set larger. Numbers one after
   another with nothing between are a list, and a line that ends with a page
   number or starts with a label and a colon is not a heading (#18).
+- Without tags, a list whose bullets are drawn as small discs or squares, as
+  web browsers print them, is a list: a line with such a mark just before its
+  first word, level with its text, is an item, where the same mark stands at
+  the same distance before another line of the page. Its `Marker` is empty
+  (#66).
 
 ### Changed
 

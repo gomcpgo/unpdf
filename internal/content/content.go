@@ -123,6 +123,11 @@ type Shape struct {
 	X0, Y0, X1, Y1 float64
 }
 
+// Mark is a small painted path, in page space: see Sink.Mark.
+type Mark struct {
+	X0, Y0, X1, Y1 float64
+}
+
 // Sink receives what the interpreter finds. Any of the functions may be nil.
 type Sink struct {
 	// Glyph is called for every glyph shown. Returning false stops the
@@ -137,6 +142,10 @@ type Sink struct {
 	// Shape is called for every other piece of a painted path: curves and
 	// lines that slant. Where these are, there is a figure and not a table.
 	Shape func(Shape)
+	// Mark is called for every painted path that is small and about as wide
+	// as it is tall, with the bounding box of the whole path: the bullet
+	// of a list drawn as a disc, a circle or a square.
+	Mark func(Mark)
 	// Scope is called before a form XObject that numbers its marked content
 	// apart from the page's is run. key is the form's /StructParents entry,
 	// which is where the structure tree lists the owners of that content.
@@ -416,6 +425,9 @@ func (in *Interp) exec(op string, args []pdfobj.Object, p *pdfobj.Parser, res *r
 			} else {
 				*c = in.path
 			}
+		}
+		if in.sink.Mark != nil && op != "n" && in.path.set {
+			in.emitMark()
 		}
 		if (in.sink.Rule != nil || in.sink.Shape != nil) && op != "n" {
 			if op == "s" || op == "b" || op == "b*" {
@@ -1060,4 +1072,23 @@ func (in *Interp) xobject(o pdfobj.Object, parent *resources) {
 	if len(in.marks) > savedMarks {
 		in.marks = in.marks[:savedMarks]
 	}
+}
+
+const (
+	// markMin and markMax bound the sides of a mark, in points.
+	markMin, markMax = 1.0, 12.0
+)
+
+// emitMark reports the path just painted when it is small and about square,
+// and the clipping path leaves it in sight.
+func (in *Interp) emitMark() {
+	b := in.path
+	w, h := b.x1-b.x0, b.y1-b.y0
+	if !finite(b.x0, b.y0, b.x1, b.y1) || w < markMin || h < markMin || w > markMax || h > markMax || w > 2*h || h > 2*w {
+		return
+	}
+	if c := in.gs.clip; c.set && (b.x1 < c.x0 || b.x0 > c.x1 || b.y1 < c.y0 || b.y0 > c.y1) {
+		return
+	}
+	in.sink.Mark(Mark{b.x0, b.y0, b.x1, b.y1})
 }

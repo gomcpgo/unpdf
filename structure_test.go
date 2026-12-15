@@ -269,3 +269,36 @@ func TestTitlePage(t *testing.T) {
 		"p: Body text under both.",
 	})
 }
+
+func TestDrawnBullets(t *testing.T) {
+	// dot draws a bullet 3 points square that ends 7 points before x, level
+	// with the middle of 10 point text on the baseline y.
+	dot := func(x, y float64) string { return fmt.Sprintf("%.1f %.1f 3 3 re f ", x-10, y+2) }
+	text := func(x, y float64, s string) string {
+		return fmt.Sprintf("BT /F1 10 Tf %.1f %.1f Td (%s) Tj ET ", x, y, s)
+	}
+	_, blocks := structured(t,
+		text(72, 740, "An introduction to the list:")+
+			dot(84, 728)+text(84, 728, "First item")+
+			dot(100, 716)+text(100, 716, "Nested item")+
+			dot(84, 704)+text(84, 704, "Second item, which is long enough")+text(84, 692, "to go on to a second line")+
+			// The keys of a legend set in a row.
+			dot(84, 650)+text(84, 650, "Apples")+dot(160, 650)+text(160, 650, "Pears")+
+			dot(84, 638)+text(84, 638, "Plums")+dot(160, 638)+text(160, 638, "Quinces")+
+			// A mark beside one line only, and one beside a letter.
+			fmt.Sprintf("%.1f %.1f 3 3 re f ", 59.0, 602.0)+text(72, 600, "A paragraph with a mark beside it.")+
+			// Marks as high as the capitals, not level with the middle.
+			fmt.Sprintf("%.1f %.1f 3 3 re f ", 71.0, 586.0)+text(84, 580, "High mark")+fmt.Sprintf("%.1f %.1f 3 3 re f ", 71.0, 574.0)+text(84, 568, "Another high mark")+
+			dot(84, 540)+text(84, 540, "x")+dot(84, 528)+text(84, 528, "y"),
+		nil)
+	sameStrings(t, "drawn bullets", describe(blocks), []string{
+		"p: An introduction to the list:",
+		"li0[]: First item",
+		"li1[]: Nested item",
+		"li0[]: Second item, which is long enough / to go on to a second line",
+		"p: Apples Pears / Plums Quinces",
+		"p: A paragraph with a mark beside it.",
+		"p: High mark / Another high mark",
+		"p: x / y",
+	})
+}

@@ -186,7 +186,7 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 			}
 		}
 	}
-	classified := classify(out, model, titles)
+	classified := classify(out, model, titles, p.bullets())
 	if p.Number == 1 {
 		titlePage(classified)
 	}

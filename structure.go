@@ -325,8 +325,9 @@ func markerShape(marker string) string {
 // classify sorts a page's blocks into headings, list items and paragraphs.
 // A block that holds several list items, or a paragraph followed by list
 // items, is split so that each item is a block of its own.
-func classify(blocks []Block, m *styleModel, titles []outlineTitle) []Block {
+func classify(blocks []Block, m *styleModel, titles []outlineTitle, drawn []Box) []Block {
 	sections := m.numberedHeadings(blocks)
+	dotted := drawnBullets(blocks, drawn)
 	out := make([]Block, 0, len(blocks))
 	for i, b := range blocks {
 		if b.Furniture || b.Angle != 0 || b.fixed {
@@ -356,7 +357,7 @@ func classify(blocks []Block, m *styleModel, titles []outlineTitle) []Block {
 			out = append(out, b)
 			continue
 		}
-		out = append(out, splitList(b)...)
+		out = append(out, splitList(b, dotted, i)...)
 	}
 
 	// Markers that could also be ordinary words, "A." or "I.", count only
@@ -402,16 +403,22 @@ func classify(blocks []Block, m *styleModel, titles []outlineTitle) []Block {
 	return out
 }
 
-// splitList splits a block at the lines that start with a list marker. An
-// item whose marker is uncertain gets Level -1, for classify to settle.
-func splitList(b Block) []Block {
+// splitList splits a block at the lines that start with a list marker, or
+// that have a bullet drawn before them, those of block i in dotted. An item whose marker
+// is uncertain gets Level -1, for classify to settle; one whose bullet is
+// drawn has no marker.
+func splitList(b Block, dotted map[[2]int]bool, i int) []Block {
 	type cut struct {
 		line    int
 		marker  string
 		certain bool
 	}
 	var cuts []cut
-	for i, l := range b.Lines {
+	for n, l := range b.Lines {
+		if dotted[[2]int{i, n}] {
+			cuts = append(cuts, cut{n, "", true})
+			continue
+		}
 		if len(l.Words) < 2 || l.RTL {
 			continue
 		}
@@ -420,7 +427,7 @@ func splitList(b Block) []Block {
 			continue
 		}
 		if _, certain, ok := listMarker(l.Words[0].Text); ok {
-			cuts = append(cuts, cut{i, l.Words[0].Text, certain})
+			cuts = append(cuts, cut{n, l.Words[0].Text, certain})
 		}
 	}
 	if len(cuts) == 0 {
@@ -762,4 +769,88 @@ func titlePage(blocks []Block) {
 			b.Kind, b.Level, b.looks = Paragraph, 0, false
 		}
 	}
+}
+
+// drawnBullets finds the lines of a page's blocks that have a bullet drawn
+// before them, by block and line. A bullet is a small mark, about the
+// height of a lower-case letter, that stands level with the middle of the
+// line's text a little to the left of its first word, with no other mark on
+// the line, as the keys of a chart's legend set in a row have. The marks
+// of a list repeat down the page: a line counts only where another line
+// has a mark of the same size at the same distance from its text.
+func drawnBullets(blocks []Block, drawn []Box) map[[2]int]bool {
+	if len(drawn) == 0 {
+		return nil
+	}
+	type found struct {
+		at        [2]int
+		gap, side float64
+	}
+	var lines []found
+	for i := range blocks {
+		b := &blocks[i]
+		if b.Furniture || b.Angle != 0 || b.fixed {
+			continue
+		}
+		for j, l := range b.Lines {
+			if len(l.Words) == 0 || l.RTL {
+				continue
+			}
+			letters := 0
+			for _, w := range l.Words {
+				for _, r := range w.Text {
+					if unicode.IsLetter(r) {
+						letters++
+					}
+				}
+			}
+			if letters < 2 {
+				continue
+			}
+			first := l.Words[0]
+			size, h := first.Size, first.Box.Y1-first.Box.Y0
+			var mark *Box
+			others := false
+			for k := range drawn {
+				m := &drawn[k]
+				mid := (m.Y0 + m.Y1) / 2
+				if mid < l.Box.Y0 || mid > l.Box.Y1 || m.X0 > l.Box.X1 || m.X1 < first.Box.X0-1.5*size {
+					continue // not on the line
+				}
+				w, mh, gap := m.X1-m.X0, m.Y1-m.Y0, first.Box.X0-m.X1
+				if mark == nil && gap >= 0 && w >= 0.15*size && mh >= 0.15*size && w <= 0.6*size && mh <= 0.6*size &&
+					mid >= first.Box.Y0+0.3*h && mid <= first.Box.Y1-0.1*h {
+					mark = m
+					continue
+				}
+				others = true
+			}
+			if mark != nil && !others {
+				lines = append(lines, found{[2]int{i, j}, first.Box.X0 - mark.X1, mark.X1 - mark.X0})
+			}
+		}
+	}
+	out := map[[2]int]bool{}
+	for a := range lines {
+		for b := range lines {
+			if a != b && math.Abs(lines[a].gap-lines[b].gap) <= 1 && math.Abs(lines[a].side-lines[b].side) <= 0.5 {
+				out[lines[a].at] = true
+				break
+			}
+		}
+	}
+	return out
+}
+
+// bullets returns the small marks drawn on the page, in display space: the
+// bullets of lists drawn as discs or squares among them.
+func (p *Page) bullets() []Box {
+	if p.content == nil || len(p.content.marks) == 0 {
+		return nil
+	}
+	out := make([]Box, len(p.content.marks))
+	for i, m := range p.content.marks {
+		out[i] = p.displayBox(Rect{m.X0, m.Y0, m.X1, m.Y1})
+	}
+	return out
 }

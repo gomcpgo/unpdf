@@ -84,11 +84,12 @@ func (d *Document) glyphWarnings() []Warning {
 
 const defaultMaxPageGlyphs = 500_000
 
-// maxPageRules caps the ruling lines kept for one page, and maxPageShapes
-// the pieces of other drawing.
+// maxPageRules caps the ruling lines kept for one page, maxPageShapes the
+// pieces of other drawing, and maxPageMarks the small marks.
 const (
 	maxPageRules  = 4000
 	maxPageShapes = 4000
+	maxPageMarks  = 4000
 )
 
 // pageContent is what interpreting a page's content stream yields.
@@ -103,6 +104,8 @@ type pageContent struct {
 	rules []content.Rule
 	// shapes are the other things drawn: curves and lines that slant.
 	shapes []content.Shape
+	// marks are small painted paths, such as bullets drawn as discs.
+	marks []content.Mark
 	// shown counts the glyphs with text that a reader can see, and hidden
 	// those drawn invisibly, as the text layer of a scan is.
 	shown, hidden int
@@ -227,6 +230,11 @@ func (p *Page) interpret(ctx context.Context) (*pageContent, error) {
 		Shape: func(s content.Shape) {
 			if len(pc.shapes) < maxPageShapes {
 				pc.shapes = append(pc.shapes, s)
+			}
+		},
+		Mark: func(m content.Mark) {
+			if len(pc.marks) < maxPageMarks {
+				pc.marks = append(pc.marks, m)
 			}
 		},
 		Scope: func(key int64) (int, int) { return p.formScope(ctx, pc, key) },
