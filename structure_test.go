@@ -302,3 +302,25 @@ func TestDrawnBullets(t *testing.T) {
 		"p: x / y",
 	})
 }
+
+func TestLetterBullets(t *testing.T) {
+	_, blocks := structured(t,
+		"BT /F1 10 Tf 72 740 Td (\\225) Tj 14 0 Td (Prune the apples and pears.) Tj "+
+			// "o" set apart by a tab, and in another font.
+			"22 -12 Td (o) Tj 14 0 Td (Start with dead wood.) Tj "+
+			"-14 -12 Td /F2 10 Tf (o) Tj /F1 10 Tf ( Then open the centre.) Tj "+
+			"-36 -12 Td (\\225) Tj 14 0 Td (Check the ties.) Tj ET "+
+			// "o" as a word: "or", with a plain space, in the same font.
+			"BT /F1 10 Tf 72 660 Td (Se puede podar en invierno) Tj 0 -12 Td (o en verano, segun el arbol.) Tj ET "+
+			"BT /F1 10 Tf 72 620 Td (\\247) Tj 20 0 Td (A section sign set apart.) Tj ET ",
+		nil)
+	bullet := string(rune(0x2022))
+	sameStrings(t, "letter bullets", describe(blocks), []string{
+		"li0[" + bullet + "]: " + bullet + " Prune the apples and pears.",
+		"li1[o]: o Start with dead wood.",
+		"li1[o]: o Then open the centre.",
+		"li0[" + bullet + "]: " + bullet + " Check the ties.",
+		"p: Se puede podar en invierno / o en verano, segun el arbol.",
+		"li0[§]: § A section sign set apart.",
+	})
+}

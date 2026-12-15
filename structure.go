@@ -428,6 +428,8 @@ func splitList(b Block, dotted map[[2]int]bool, i int) []Block {
 		}
 		if _, certain, ok := listMarker(l.Words[0].Text); ok {
 			cuts = append(cuts, cut{n, l.Words[0].Text, certain})
+		} else if letterBullet(l) {
+			cuts = append(cuts, cut{n, l.Words[0].Text, true})
 		}
 	}
 	if len(cuts) == 0 {
@@ -853,4 +855,20 @@ func (p *Page) bullets() []Box {
 		out[i] = p.displayBox(Rect{m.X0, m.Y0, m.X1, m.Y1})
 	}
 	return out
+}
+
+// letterBullet reports whether a line starts with a bullet that is also a
+// letter or a sign of the text, the "o" that word processors set before
+// the items of a second level, or "§". It is one when a tab or a change of
+// font sets it apart from the word after it; "o" with a plain space after
+// it is a word, "or" in Spanish or Italian.
+func letterBullet(l Line) bool {
+	if len(l.Words) < 2 || l.RTL {
+		return false
+	}
+	first, next := l.Words[0], l.Words[1]
+	if first.Text != "o" && first.Text != "§" {
+		return false
+	}
+	return next.Box.X0-first.Box.X1 >= 0.5*next.Size || first.Font != next.Font
 }

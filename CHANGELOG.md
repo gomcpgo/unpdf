@@ -34,6 +34,10 @@ still change in a minor version; each such change is listed here.
   first word, level with its text, is an item, where the same mark stands at
   the same distance before another line of the page. Its `Marker` is empty
   (#66).
+- A lone "o" or "§" at the start of a line, set apart from the next word by a
+  tab or by its font, is a bullet: Word sets the items of a second level
+  with an "o" in Courier New. Untagged, those items ran into the line of their
+  parent; tagged, they kept the "o" in their text (#67).
 
 ### Changed
 

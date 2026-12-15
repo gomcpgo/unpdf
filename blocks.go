@@ -181,7 +181,7 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 		// The marker of a list item the document tags: its first word, if
 		// that is a bullet or a number.
 		if b := &out[i]; b.fixed && b.Kind == ListItem && len(b.Lines) > 0 && len(b.Lines[0].Words) > 0 {
-			if _, _, ok := listMarker(b.Lines[0].Words[0].Text); ok {
+			if _, _, ok := listMarker(b.Lines[0].Words[0].Text); ok || letterBullet(b.Lines[0]) {
 				b.Marker = b.Lines[0].Words[0].Text
 			}
 		}
