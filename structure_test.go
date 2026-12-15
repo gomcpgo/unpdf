@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	helveticaBold = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>`
+	helveticaBold    = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>`
+	helveticaOblique = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>`
 	// filler is enough body text for the document to know its body size.
 	filler = "BT /F1 10 Tf 72 300 Td (Body text that sets the usual size of the document, in several lines,) Tj " +
 		"0 -12 Td (so that there is no doubt about which size is the size of ordinary paragraphs) Tj " +

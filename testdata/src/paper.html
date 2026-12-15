@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Soil moisture from low-cost sensors</title>
+<!--
+  Written for the tests of this package; the text is our own.
+  What it exercises:
+    - a title page: one h1, then author names, affiliations, a date and a
+      notice set large or bold, none of them headings (#17);
+    - numbered section headings set at body size and weight (h2.body, h3.body),
+      with numbered list items that are not headings next to them (#18);
+    - two columns with footnote text under them and a figure with a caption;
+    - bold and italic runs inside paragraphs (#19).
+  The tests read headings and emphasis from this file: keep every heading in
+  an h1-h6 element and every emphasis in b, strong, i or em.
+-->
+<style>
+  @page { size: A4; margin: 22mm 20mm; }
+  body { font-family: Georgia, serif; font-size: 10.5pt; line-height: 1.35; }
+  h1 { font-size: 22pt; text-align: center; margin: 60mm 0 10mm; }
+  .authors { font-size: 14pt; font-weight: bold; text-align: center; margin: 0 0 3mm; }
+  .affil { font-size: 12pt; text-align: center; margin: 0 0 2mm; }
+  .date { font-size: 13pt; text-align: center; margin: 10mm 0 0; }
+  .notice { font-size: 11pt; font-weight: bold; text-align: center; margin: 30mm 15mm 0; }
+  h2.first { page-break-before: always; }
+  h2.body, h3.body { font-size: 10.5pt; font-weight: normal; margin: 4mm 0 1mm; }
+  .cols { column-count: 2; column-gap: 8mm; }
+  .notes { font-size: 8.5pt; border-top: 0.5pt solid #000; margin-top: 4mm; padding-top: 1mm; }
+  figure { margin: 3mm 0; break-inside: avoid; }
+  figcaption { font-size: 9pt; }
+</style>
+</head>
+<body>
+
+<h1>Soil Moisture from Low-Cost Sensors</h1>
+<p class="authors">Ilse Varga, Dmitri Halloran and Ana Beltrão</p>
+<p class="affil">Field Station for Applied Hydrology</p>
+<p class="affil">Department of Agricultural Measurement</p>
+<p class="date">March 2026</p>
+<p class="notice">Working paper. Figures are provisional and may change before publication.</p>
+
+<br clear="all" style="mso-special-character:line-break; page-break-before:always">
+<h2 class="body first">1 Introduction</h2>
+<div class="cols">
+<p>Growers who irrigate by the calendar water too much in a wet spring and too little in a dry summer. A sensor in the root zone would tell them when to water, but the probes sold for research cost more than most small farms spend on irrigation in a year.<sup>1</sup> This paper asks whether a capacitive sensor that costs <b>less than five euros</b> can do the same job, once it has been calibrated for the soil it sits in.</p>
+<p>We answer three questions. First, how far the readings of cheap sensors drift over a season. Second, whether a calibration made in the laboratory holds in the field. Third, how many sensors a field needs before the average says something useful about the whole of it.</p>
+<p>The short answer is that the sensors are good enough for deciding <i>when</i> to water, though not for measuring <i>how much</i> water the soil holds. Section 4 gives the numbers.</p>
+
+<h2 class="body">2 Method</h2>
+<h3 class="body">2.1 Sensors and loggers</h3>
+<p>We bought forty sensors from four sellers and wired them to small loggers that read each sensor every fifteen minutes. The loggers ran on two cells and a small solar panel; none of them failed over the season, though two lost a week of readings when a mouse took an interest in the cable.</p>
+<p>Each sensor went through the same steps before it went into the ground:</p>
+<ol>
+<li>A reading in dry air and a reading in water, to find its range.</li>
+<li>Readings in five samples of the station's soil, dried and then wetted to known amounts.</li>
+<li>A coat of lacquer over the circuit board, which the sellers leave bare.</li>
+</ol>
+
+<h3 class="body">2.2 Field layout</h3>
+<p>The field is a gentle slope of silty loam, about two hectares, planted with potatoes. We set the sensors in a grid of eight rows and five columns, at a depth of twenty centimetres, which is where most of the roots were. Beside every fifth sensor we buried a research probe as a reference.<sup>2</sup></p>
+<figure>
+<svg width="300" height="120" viewBox="0 0 300 120" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0.5" y="0.5" width="299" height="119" fill="none" stroke="#000"/>
+  <polyline fill="none" stroke="#000" stroke-width="1.5" points="10,30 50,34 90,45 130,62 170,70 210,48 250,40 290,52"/>
+  <polyline fill="none" stroke="#000" stroke-dasharray="4 3" points="10,26 50,31 90,40 130,58 170,74 210,52 250,42 290,55"/>
+</svg>
+<figcaption>Figure 1. Water content at one grid point over the season: cheap sensor (solid) and research probe (dashed).</figcaption>
+</figure>
+
+<h2 class="body">3 Calibration</h2>
+<p>A capacitive sensor reports a count, not a water content. The relation between the two depends on the soil, and above all on how much clay it holds. We fitted a straight line for each sensor through its five laboratory readings, and a second line through the readings it gave in the field beside a research probe.</p>
+<p><b>The laboratory lines were steeper than the field lines for every sensor.</b> Soil packed by hand into a cup holds more air than soil that has settled for a season, and air lowers the reading. A grower who calibrates in a cup will read the field as drier than it is, and water too much.</p>
+
+<h2 class="body">4 Results</h2>
+<h3 class="body">4.1 Drift</h3>
+<p>Over five months the readings of the lacquered sensors drifted by less than two percent of their range. Six sensors from one seller drifted by ten percent or more; their boards had a different coating, which cracked in the first frost.</p>
+<h3 class="body">4.2 How many sensors</h3>
+<p>With field calibration, the average of four sensors came within three percent of the average of all forty on ninety days out of a hundred. One sensor alone did so on sixty days. Four sensors at five euros each cost less than one research probe.</p>
+
+<h2 class="body">5 Conclusion</h2>
+<p>Cheap sensors can tell a grower when the root zone is drying out, provided they are coated, calibrated in the field and used in fours. They cannot replace research probes for measuring water content, and they were never sold as if they could.</p>
+</div>
+<div class="notes">
+<p><sup>1</sup> Prices are those quoted by three sellers in January 2026, before tax.</p>
+<p><sup>2</sup> The reference probes were lent by the station and calibrated by their maker.</p>
+</div>
+
+</body>
+</html>

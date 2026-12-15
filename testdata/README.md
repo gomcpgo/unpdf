@@ -21,11 +21,16 @@ those of the government tables were checked against the page.
 | `generated/hebrew.pdf` | Hebrew, right to left, with numbers and English words inside; tagged | `src/hebrew.html`, printed by headless Chrome |
 | `generated/arabic.pdf` | Arabic, right to left, with numbers and English words inside; tagged | `src/arabic.html`, printed by headless Chrome |
 | `generated/xelatex-unicode.pdf` | Two pages: accented Latin, Greek, Cyrillic, ligatures, symbols, a contents page, a ruled table, an outline | `src/xelatex-unicode.tex`, built twice with XeLaTeX |
+| `generated/guide.pdf` | Three pages: headings at four sizes, bold and italic inside paragraphs, a paragraph bold throughout and one italic throughout, lists three deep with bullets drawn as shapes and with numbers, a ruled table with a group heading; untagged, no outline | `src/guide.html`, printed by headless Chrome on Windows |
+| `generated/paper.pdf` | Three pages: a title page, numbered section headings set at body size, two columns, a figure with a caption, notes; untagged, no outline | `src/paper.html`, printed by headless Chrome on Windows |
+| `generated/paper-word.pdf` | The same paper exported by Word, in one column; untagged, no outline | `src/paper.html`, opened in Microsoft Word and exported as PDF |
 
 The fonts embedded in these files are subsets: Computer Modern (SIL Open Font
 License) in the pdfTeX files, and fonts installed with macOS (Georgia,
 Helvetica, Arial, Arial Hebrew, Geeza Pro, Times New Roman, Helvetica Neue) in
-the others, embedded as in any document printed to PDF. The Hebrew and Arabic
+the others, embedded as in any document printed to PDF. The files made on
+Windows embed subsets of Georgia; `paper-word.pdf` also names Arial without
+embedding it. The Hebrew and Arabic
 pages quote articles 1 and 3 of the Universal Declaration of Human Rights in
 the translations published by the United Nations, which may be freely
 reproduced.
@@ -36,6 +41,11 @@ The Chrome files were made with
 chrome --headless=new --no-pdf-header-footer --print-to-pdf=report.pdf src/report.html
 ```
 
+except `guide.pdf` and `paper.pdf`, which were printed through the DevTools
+protocol (`Page.printToPDF` with `generateTaggedPDF` false), so that they have
+no tags: their headings and lists have to be found from the page. `paper-word.pdf`
+was exported with `ExportAsFixedFormat`, no structure tags and no bookmarks.
+
 For each file in `generated/` there are:
 
 - `<name>.txt`, its text as the page shows it, taken from the source: a line
@@ -45,7 +55,10 @@ For each file in `generated/` there are:
   source. For the HTML files the header rows are the rows of `<th>` cells.
 
 `TestKnownHeadings` also compares the headings of the Markdown with the
-`<h1>` to `<h6>` of the HTML sources.
+`<h1>` to `<h6>` of the HTML sources, and `TestKnownEmphasis` its bold and
+italic with the `<b>`, `<strong>`, `<i>` and `<em>` inside their paragraphs and
+list items. Each covers `generated/<name>.pdf` and any `generated/<name>-*.pdf`
+made from `src/<name>.html` by another program.
 
 ## US government tables
 

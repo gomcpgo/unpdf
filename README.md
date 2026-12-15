@@ -2,7 +2,7 @@
 
 A pure-Go library for getting the content out of PDF files, built for feeding documents to language models and search indexes.
 
-**Status: early.** It opens, repairs and decrypts PDFs, reads metadata, and extracts text in reading order: as Markdown with headings, lists, tables and links, as plain text, or as blocks, lines and words with their positions. It finds tables and gives their cells, reads the structure tree of tagged PDFs, and returns the outline, links, comments and form fields. It lists the images on each page and extracts them as PNG or JPEG files.
+**Status: early.** It opens, repairs and decrypts PDFs, reads metadata, and extracts text in reading order: as Markdown with headings, lists, tables, links and emphasis, as plain text, or as blocks, lines and words with their positions. It finds tables and gives their cells, reads the structure tree of tagged PDFs, and returns the outline, links, comments and form fields. It lists the images on each page and extracts them as PNG or JPEG files.
 
 - No cgo, no external programs, no dependencies outside the Go standard library.
 - Safe on untrusted input: bounded memory, configurable limits, no panics on malformed files. Every parser has a fuzz target.
@@ -166,7 +166,7 @@ go run github.com/gomcpgo/unpdf/cmd/unpdf images -out pictures report.pdf
   - Headings, from font size and weight compared with the body text, and from the document outline where there is one. Levels follow the sizes the document uses.
   - Bulleted and numbered list items, with nesting.
   - Tagged PDFs, as Word, browsers, InDesign and accessible exports make them: the structure tree gives the reading order, the headings with their levels, the list items and the tables. A page whose tags leave out much of its text is laid out from its geometry instead.
-  - Markdown built from these, with web links.
+  - Markdown built from these, with web links, and with bold and italic where a run of words differs from the rest of its paragraph (`OmitEmphasis` turns it off).
   - The outline with page numbers, link targets with their anchor text, comment annotations, and form fields with their values.
 - Tables:
   - From the structure tree of a tagged PDF, with merged cells and header rows as tagged. Where the tags leave out how many columns a cell covers, that is worked out from where its text stands over the columns, for a heading over a group of columns above all.

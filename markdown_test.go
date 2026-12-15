@@ -202,7 +202,7 @@ func TestContentsLinesKeepTheirBreaks(t *testing.T) {
 	if isProse(contents) {
 		t.Error("the lines of a table of contents run on")
 	}
-	if got := renderBlock(contents, nil); strings.Count(got, "\n") != 3 {
+	if got := renderBlock(contents, nil, true); strings.Count(got, "\n") != 3 {
 		t.Errorf("rendered as %q", got)
 	}
 	// One line with a leader at its end is the end of a sentence.
@@ -236,6 +236,60 @@ func TestContinuedNote(t *testing.T) {
 	} {
 		if got := continuedNote(text); got != want {
 			t.Errorf("continuedNote(%q) = %v", text, got)
+		}
+	}
+}
+
+func TestEmphasis(t *testing.T) {
+	b := pdftest.New()
+	f1, f2, f3 := b.Add(helvetica), b.Add(helveticaBold), b.Add(helveticaOblique)
+	res := fmt.Sprintf("<< /Font << /F1 %d 0 R /F2 %d 0 R /F3 %d 0 R >> >>", f1, f2, f3)
+	// Each paragraph is one line; the fonts change inside it.
+	content := "BT /F1 10 Tf 72 700 Td (The trees are pruned in ) Tj /F2 10 Tf (late winter) Tj /F1 10 Tf ( and the ) Tj " +
+		"/F3 10 Tf (Reinette) Tj /F1 10 Tf (, by the gate, in spring.) Tj ET " +
+		"BT /F2 10 Tf 72 670 Td (Note:) Tj /F1 10 Tf ( the ties are checked each year, and the stakes too.) Tj ET " +
+		"BT /F2 10 Tf 72 640 Td (A paragraph set in bold all the way through, as a warning is.) Tj ET " +
+		"BT /F1 10 Tf 72 610 Td (A name in brackets, \\() Tj /F3 10 Tf (Malus) Tj /F1 10 Tf (\\), and a star * and _under_ here.) Tj ET "
+	b.Pages(pdftest.PageSpec{Content: content, Resources: res})
+	doc := openBytes(t, b.Bytes(), Options{})
+	ctx := context.Background()
+	got, err := doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"The trees are pruned in **late winter** and the *Reinette*, by the gate, in spring.",
+		"**Note:** the ties are checked each year, and the stakes too.",
+		"\nA paragraph set in bold all the way through, as a warning is.\n",
+		"A name in brackets, (*Malus*), and a star \\* and \\_under\\_ here.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	plain, _ := doc.Markdown(ctx, MarkdownOptions{OmitPageMarkers: true, OmitEmphasis: true})
+	if strings.Contains(plain, "**") || !strings.Contains(plain, "pruned in late winter and the Reinette, by") {
+		t.Errorf("OmitEmphasis:\n%s", plain)
+	}
+}
+
+func TestEmphasise(t *testing.T) {
+	tok := func(text string, bold, italic bool) token {
+		return token{text: text, link: -1, bold: bold, italic: italic}
+	}
+	for _, tc := range []struct {
+		toks []token
+		want string
+	}{
+		{[]token{tok("a", true, false), tok("b", true, true), tok("c", true, false)}, "**a *b* c**"},
+		{[]token{tok("a", false, true), tok("b", true, true), tok("c", false, true)}, "*a* ***b*** *c*"},
+		{[]token{tok("x", false, false), tok("y", false, false)}, "x y"},
+		{[]token{{text: "interest—Cases", italic: true, trail: 5}}, "*interest*—Cases"},
+		{[]token{{text: "u*", italic: true}}, "*u\\**"},
+		{[]token{tok("snake_case", false, false), tok("_____", false, false)}, "snake_case _____"},
+	} {
+		if got := emphasise(tc.toks); got != tc.want {
+			t.Errorf("emphasise = %q, want %q", got, tc.want)
 		}
 	}
 }

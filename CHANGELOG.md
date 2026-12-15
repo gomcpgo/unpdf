@@ -17,8 +17,18 @@ still change in a minor version; each such change is listed here.
   no image, is described too. A description that only repeats the figure's
   own text is left out, and so is that of a figure made of images too small
   to be pictures (#9).
+- Markdown writes bold and italic: a run of words set in bold or italic where
+  the rest of its paragraph or list item is not becomes `**bold**` or
+  `*italic*`. A paragraph bold or italic throughout, a heading and a table
+  cell get none. `MarkdownOptions.OmitEmphasis`, and `-no-emphasis` on the
+  command line, turn it off. Asterisks in the text, and underscores at the
+  start or end of a word, are escaped (#19).
 
 ### Changed
+
+- A word whose glyphs are not all in one style, such as "(Malus)" with the
+  name in italic, takes `Bold` and `Italic` from most of its letters. It
+  took them from its largest glyph, which is most often its first (#19).
 
 - Tables read from structure tags report the columns a cell covers where the
   tags leave `ColSpan` out: a heading that stands over several columns, or

@@ -32,6 +32,10 @@ type Word struct {
 	Font         string
 	Size         float64
 	Bold, Italic bool
+
+	// lead and trail are the bytes of Text at its start and its end set in
+	// another style than Bold and Italic say.
+	lead, trail int
 }
 
 // Line is a row of words on one baseline, in reading order.
@@ -161,7 +165,7 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 		for j, l := range b.Lines {
 			line := Line{Box: Box(l.Box), RTL: l.RTL, compound: l.Compound, Words: make([]Word, len(l.Words))}
 			for k, w := range l.Words {
-				line.Words[k] = Word{Text: w.Text, Box: Box(w.Box), Font: w.Font, Size: w.Size, Bold: w.Bold, Italic: w.Italic}
+				line.Words[k] = Word{Text: w.Text, Box: Box(w.Box), Font: w.Font, Size: w.Size, Bold: w.Bold, Italic: w.Italic, lead: w.Lead, trail: w.Trail}
 			}
 			out[i].Lines[j] = line
 		}

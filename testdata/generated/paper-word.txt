@@ -1,0 +1,32 @@
+Soil Moisture from Low-Cost Sensors
+Ilse Varga, Dmitri Halloran and Ana Beltrão
+Field Station for Applied Hydrology
+Department of Agricultural Measurement
+March 2026
+Working paper. Figures are provisional and may change before publication.
+1 Introduction
+Growers who irrigate by the calendar water too much in a wet spring and too little in a dry summer. A sensor in the root zone would tell them when to water, but the probes sold for research cost more than most small farms spend on irrigation in a year.1 This paper asks whether a capacitive sensor that costs less than five euros can do the same job, once it has been calibrated for the soil it sits in.
+We answer three questions. First, how far the readings of cheap sensors drift over a season. Second, whether a calibration made in the laboratory holds in the field. Third, how many sensors a field needs before the average says something useful about the whole of it.
+The short answer is that the sensors are good enough for deciding when to water, though not for measuring how much water the soil holds. Section 4 gives the numbers.
+2 Method
+2.1 Sensors and loggers
+We bought forty sensors from four sellers and wired them to small loggers that read each sensor every fifteen minutes. The loggers ran on two cells and a small solar panel; none of them failed over the season, though two lost a week of readings when a mouse took an interest in the cable.
+Each sensor went through the same steps before it went into the ground:
+1. A reading in dry air and a reading in water, to find its range.
+2. Readings in five samples of the station's soil, dried and then wetted to known amounts.
+3. A coat of lacquer over the circuit board, which the sellers leave bare.
+2.2 Field layout
+The field is a gentle slope of silty loam, about two hectares, planted with potatoes. We set the sensors in a grid of eight rows and five columns, at a depth of twenty centimetres, which is where most of the roots were. Beside every fifth sensor we buried a research probe as a reference.2
+Figure 1. Water content at one grid point over the season: cheap sensor (solid) and research probe (dashed).
+3 Calibration
+A capacitive sensor reports a count, not a water content. The relation between the two depends on the soil, and above all on how much clay it holds. We fitted a straight line for each sensor through its five laboratory readings, and a second line through the readings it gave in the field beside a research probe.
+The laboratory lines were steeper than the field lines for every sensor. Soil packed by hand into a cup holds more air than soil that has settled for a season, and air lowers the reading. A grower who calibrates in a cup will read the field as drier than it is, and water too much.
+4 Results
+4.1 Drift
+Over five months the readings of the lacquered sensors drifted by less than two percent of their range. Six sensors from one seller drifted by ten percent or more; their boards had a different coating, which cracked in the first frost.
+4.2 How many sensors
+With field calibration, the average of four sensors came within three percent of the average of all forty on ninety days out of a hundred. One sensor alone did so on sixty days. Four sensors at five euros each cost less than one research probe.
+5 Conclusion
+Cheap sensors can tell a grower when the root zone is drying out, provided they are coated, calibrated in the field and used in fours. They cannot replace research probes for measuring water content, and they were never sold as if they could.
+1 Prices are those quoted by three sellers in January 2026, before tax.
+2 The reference probes were lent by the station and calibrated by their maker.

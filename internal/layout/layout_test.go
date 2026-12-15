@@ -802,3 +802,44 @@ func TestAnalyzeTagged(t *testing.T) {
 		t.Errorf("empty: %v", got)
 	}
 }
+
+func TestWordStyle(t *testing.T) {
+	// styled sets the glyphs of s whose characters are marked with ^ in
+	// mask in italic, and those marked with * in bold.
+	styled := func(x, y float64, s, mask string) []Glyph {
+		g := run(x, y, 10, s)
+		m := []rune(mask)
+		for i := range g {
+			if i < len(m) {
+				g[i].Italic = m[i] == '^'
+				g[i].Bold = m[i] == '*'
+			}
+		}
+		return g
+	}
+	for _, tc := range []struct {
+		text, mask   string
+		bold, italic bool
+		lead, trail  int
+	}{
+		{"(Malus)", " ^^^^^ ", false, true, 1, 1},
+		{"Reinette,", "^^^^^^^^ ", false, true, 0, 1},
+		{"Note:", "**** ", true, false, 0, 1},
+		{"interest—Cases", "^^^^^^^^^      ", false, true, 0, 5},
+		{"plain", "     ", false, false, 0, 0},
+		{"all", "^^^", false, true, 0, 0},
+		// The style changes inside the word: it keeps that of its first
+		// glyph, with nothing outside.
+		{"aBcDe", "^ ^ ^", false, true, 0, 0},
+	} {
+		blocks := Analyze(styled(100, 100, tc.text, tc.mask))
+		if len(blocks) != 1 || len(blocks[0].Lines[0].Words) != 1 {
+			t.Fatalf("%q: %d blocks", tc.text, len(blocks))
+		}
+		w := blocks[0].Lines[0].Words[0]
+		if w.Bold != tc.bold || w.Italic != tc.italic || w.Lead != tc.lead || w.Trail != tc.trail {
+			t.Errorf("%q: bold %v italic %v lead %d trail %d, want %v %v %d %d",
+				tc.text, w.Bold, w.Italic, w.Lead, w.Trail, tc.bold, tc.italic, tc.lead, tc.trail)
+		}
+	}
+}

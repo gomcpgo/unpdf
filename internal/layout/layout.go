@@ -62,6 +62,10 @@ type Word struct {
 	Font         string
 	Size         float64
 	Bold, Italic bool
+	// Lead and Trail are the bytes of Text at its start and its end set in
+	// another style than Bold and Italic say, such as the brackets round a
+	// word in italic.
+	Lead, Trail int
 }
 
 // Line is a row of words on one baseline, in reading order.
@@ -118,6 +122,8 @@ const (
 type part struct {
 	text   string
 	x0, x1 float64
+	// bold and italic are the style of the glyph.
+	bold, italic bool
 }
 
 // word is a Word in the making, in the upright frame of its text direction.
@@ -128,10 +134,13 @@ type word struct {
 	size                float64
 	font                string
 	bold, italic        bool
-	artifact            bool
-	rtl                 bool
-	layer               int32
-	text                string
+	// lead and trail are the bytes of text at the start and the end of
+	// the word set in another style than the rest.
+	lead, trail int
+	artifact    bool
+	rtl         bool
+	layer       int32
+	text        string
 }
 
 type line struct {
@@ -715,7 +724,7 @@ func (f frame) buildWords(glyphs []Glyph) ([]*word, []spaceMark) {
 		// The parts of the current word are the tail of the arena. The
 		// capacity is clipped so that a later append to this word, when
 		// words are merged, copies instead of running into its neighbour.
-		arena = append(arena, part{g.Text, x, x + adv})
+		arena = append(arena, part{g.Text, x, x + adv, g.Bold, g.Italic})
 		cur.parts = arena[curStart:len(arena):len(arena)]
 		cur.x0, cur.x1 = math.Min(cur.x0, x), math.Max(cur.x1, x+adv)
 		cur.top, cur.bottom = math.Min(cur.top, y-ascent*g.Size), math.Max(cur.bottom, y+descent*g.Size)
@@ -1174,6 +1183,7 @@ func (l *line) finish(pageRTL bool) {
 			for _, p := range w.parts {
 				b.WriteString(p.text)
 			}
+			w.style()
 		}
 		w.text = b.String()
 	}
@@ -1209,6 +1219,70 @@ func (l *line) finish(pageRTL bool) {
 			}
 		}
 		i = max(j, i+1)
+	}
+}
+
+// style settles the style of a word whose glyphs are not all set alike, as
+// in "(Malus)" with the name in italic or "Note:" with the colon in roman.
+// The word takes the style of most of its letters, and the glyphs at its
+// start and its end in another style are counted in lead and trail. Where
+// the style changes inside the word as well, it keeps the style it has.
+func (w *word) style() {
+	w.lead, w.trail = 0, 0
+	mixed := false
+	for _, p := range w.parts {
+		mixed = mixed || p.bold != w.parts[0].bold || p.italic != w.parts[0].italic
+	}
+	if !mixed {
+		return
+	}
+	var letters [4]int // by style: bold, italic, both, neither
+	key := func(p part) int {
+		k := 0
+		if p.bold {
+			k |= 1
+		}
+		if p.italic {
+			k |= 2
+		}
+		return k
+	}
+	for _, p := range w.parts {
+		for _, r := range p.text {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				letters[key(p)]++
+			}
+		}
+	}
+	own, most := -1, 0
+	for k, n := range letters {
+		if n > most {
+			own, most = k, n
+		}
+	}
+	if own < 0 {
+		return
+	}
+	// The glyphs in another style at each end. A glyph with no text of
+	// its own takes the style of the glyph it belongs to.
+	from, to := 0, len(w.parts)
+	for from < to && (w.parts[from].text == "" || key(w.parts[from]) != own) {
+		from++
+	}
+	for to > from && (w.parts[to-1].text == "" || key(w.parts[to-1]) != own) {
+		to--
+	}
+	for _, p := range w.parts[from:to] {
+		if p.text != "" && key(p) != own {
+			return
+		}
+	}
+	w.bold, w.italic = own&1 != 0, own&2 != 0
+	for _, p := range w.parts[:from] {
+		w.lead += len(p.text)
+	}
+	for _, p := range w.parts[to:] {
+		w.trail += len(p.text)
 	}
 }
 
@@ -1458,7 +1532,7 @@ func (f frame) buildBlocks(lines []*line) []Block {
 		for _, w := range l.words {
 			out.Words = append(out.Words, Word{
 				Text: w.text, Box: f.box(w.x0, w.top, w.x1, w.bottom),
-				Font: w.font, Size: w.size, Bold: w.bold, Italic: w.italic,
+				Font: w.font, Size: w.size, Bold: w.bold, Italic: w.italic, Lead: w.lead, Trail: w.trail,
 			})
 		}
 		b.Lines = append(b.Lines, out)
