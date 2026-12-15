@@ -171,18 +171,7 @@ func generatedFrom(src string) []string {
 
 // knownHeadings lists the known differences in the headings of the
 // Markdown, by file.
-var knownHeadings = map[string][]difference{
-	"generated/paper": {{
-		want: "Sensors\n## 1 Introduction",
-		got:  "Sensors\n## Ilse Varga, Dmitri Halloran and Ana Beltrão\n### Field Station for Applied Hydrology\n### Department of Agricultural Measurement\n## March 2026\n## 1 Introduction",
-		why:  "the lines of a title page set large are taken for headings (issue 17)",
-	}},
-	"generated/paper-word": {{
-		want: "Sensors\n## 1 Introduction",
-		got:  "Sensors\n## Ilse Varga, Dmitri Halloran and Ana Beltrão\n### Field Station for Applied Hydrology Department of Agricultural Measurement\n## March 2026\n## 1 Introduction",
-		why:  "the lines of a title page set large are taken for headings (issue 17)",
-	}},
-}
+var knownHeadings = map[string][]difference{}
 
 // TestKnownHeadings compares the headings of the Markdown of the documents
 // generated from HTML with the headings of their sources, text and level.

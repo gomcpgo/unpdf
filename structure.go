@@ -347,6 +347,7 @@ func classify(blocks []Block, m *styleModel, titles []outlineTitle) []Block {
 		// something else is not one, however it is set.
 		if level := m.headingLevel(&b); level > 0 && !(b.tagged && m.tagsHeadings) {
 			b.Kind, b.Level = Heading, level
+			b.looks = true
 			out = append(out, b)
 			continue
 		}
@@ -702,4 +703,63 @@ func (m *styleModel) numberedHeadings(blocks []Block) []int {
 		levels[i] = min(len(n)+offset, 6)
 	}
 	return levels
+}
+
+// titlePage takes back the headings of a title page that are not headings:
+// the names of the authors, their affiliations, a date, set large or bold
+// and centred, each over nothing but more of the same. On the first page,
+// a heading found by its looks alone, other than the largest, is a
+// paragraph when it is centred and no body text follows it before the next
+// heading or the end of the page. A heading of lower rank right under it is
+// part of its section, and the text under that counts. Body text is a paragraph or a list item
+// that is not centred. A heading such as "Abstract" keeps its text under
+// it, and stays.
+func titlePage(blocks []Block) {
+	left, right := math.Inf(1), math.Inf(-1)
+	top, title := 7, -1
+	for i := range blocks {
+		b := &blocks[i]
+		if b.Furniture || b.Angle != 0 {
+			continue
+		}
+		left, right = math.Min(left, b.Box.X0), math.Max(right, b.Box.X1)
+		if b.Kind == Heading && b.Level < top {
+			top, title = b.Level, i
+		}
+	}
+	width := right - left
+	if title < 0 || width <= 0 {
+		return
+	}
+	centred := func(b *Block) bool {
+		size := 10.0
+		if len(b.Lines) > 0 && len(b.Lines[0].Words) > 0 {
+			size = b.Lines[0].Words[0].Size
+		}
+		mid := (b.Box.X0 + b.Box.X1) / 2
+		return math.Abs(mid-(left+right)/2) <= 0.03*width && b.Box.X0 > left+2*size
+	}
+	for i := range blocks {
+		b := &blocks[i]
+		if i == title || !b.looks || b.Kind != Heading || !centred(b) {
+			continue
+		}
+		body, between := false, false
+		for j := i + 1; j < len(blocks) && !body; j++ {
+			n := &blocks[j]
+			if n.Furniture || n.Angle != 0 {
+				continue
+			}
+			if n.Kind == Heading {
+				if n.Level <= b.Level || between {
+					break
+				}
+				continue // a heading right under it: its text is in the section too
+			}
+			body, between = !centred(n), true
+		}
+		if !body {
+			b.Kind, b.Level, b.looks = Paragraph, 0, false
+		}
+	}
 }

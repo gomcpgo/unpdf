@@ -35,7 +35,6 @@ still change in a minor version; each such change is listed here.
 - A word whose glyphs are not all in one style, such as "(Malus)" with the
   name in italic, takes `Bold` and `Italic` from most of its letters. It
   took them from its largest glyph, which is most often its first (#19).
-
 - Tables read from structure tags report the columns a cell covers where the
   tags leave `ColSpan` out: a heading that stands over several columns, or
   is centred on the columns its row leaves free, has its `ColSpan`, and
@@ -55,6 +54,14 @@ still change in a minor version; each such change is listed here.
   such as a title drawn as a picture, no longer counts as a sign that the
   document tags its headings, which stops untagged text from being made a
   heading for its size or weight (#9).
+
+### Fixed
+
+- On the first page of a document without tags, the lines of a title page
+  set large or bold, such as the names of the authors, their affiliations
+  and a date, are no longer headings: a centred heading found by its looks,
+  other than the page's largest, with no body text under it before the next
+  heading, is a paragraph (#17).
 
 ## [0.1.0] - 2026-12-02
 

@@ -230,3 +230,42 @@ func TestNumberedHeadingsAtBodySize(t *testing.T) {
 		"p: 4 ways round it", // no capital letter: a sentence
 	})
 }
+
+func TestTitlePage(t *testing.T) {
+	// block makes a one-line block from x0 to x1 at y, in 10 point type.
+	block := func(kind BlockKind, level int, looks bool, x0, x1, y float64, text string) Block {
+		w := Word{Text: text, Size: 10, Box: Box{x0, y, x1, y + 10}}
+		return Block{Kind: kind, Level: level, looks: looks, Box: w.Box, Lines: []Line{{Words: []Word{w}, Box: w.Box}}}
+	}
+	page := []Block{
+		block(Heading, 1, true, 150, 450, 100, "The Title"),
+		block(Heading, 2, true, 200, 400, 140, "The Authors"),
+		block(Heading, 3, true, 220, 380, 160, "An Affiliation"),
+		block(Heading, 2, true, 260, 340, 200, "A Date"),
+		block(Paragraph, 0, false, 180, 420, 240, "A notice, centred too."),
+		block(Heading, 3, true, 270, 330, 300, "Abstract"),
+		block(Paragraph, 0, false, 72, 528, 320, "The abstract, set full width under its heading."),
+		block(Heading, 3, true, 72, 200, 400, "Left Aligned"),
+		block(Heading, 2, false, 250, 350, 450, "From The Outline"),
+		block(Paragraph, 0, false, 250, 350, 470, "Centred words."),
+		block(Heading, 3, true, 250, 350, 500, "Over A Heading"),
+		block(Heading, 4, true, 72, 200, 520, "Under It"),
+		block(Paragraph, 0, false, 72, 528, 540, "Body text under both."),
+	}
+	titlePage(page)
+	sameStrings(t, "title page", describe(page), []string{
+		"h1: The Title",
+		"p: The Authors",
+		"p: An Affiliation",
+		"p: A Date",
+		"p: A notice, centred too.",
+		"h3: Abstract",
+		"p: The abstract, set full width under its heading.",
+		"h3: Left Aligned",     // not centred
+		"h2: From The Outline", // not found by its looks
+		"p: Centred words.",
+		"h3: Over A Heading", // a heading under it, and text under that
+		"h4: Under It",
+		"p: Body text under both.",
+	})
+}

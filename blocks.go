@@ -93,6 +93,8 @@ type Block struct {
 	tagged, fixed bool
 	// cell reports that the tree makes the block a cell of a table.
 	cell bool
+	// looks reports a heading found by its size or weight alone.
+	looks bool
 	// path is the place in the tree of the element that the block is the
 	// content of.
 	path []int32
@@ -184,7 +186,11 @@ func (p *Page) Blocks(ctx context.Context) ([]Block, error) {
 			}
 		}
 	}
-	p.public, p.classified = joinHeadings(classify(out, model, titles)), true
+	classified := classify(out, model, titles)
+	if p.Number == 1 {
+		titlePage(classified)
+	}
+	p.public, p.classified = joinHeadings(classified), true
 	return p.public, nil
 }
 
